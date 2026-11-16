@@ -204,12 +204,12 @@ when no keyring is available.
 ## Private CA
 
 To reach self-hosted resources whose certificates come from a private CA, name the CA
-in PEM form and turn on the `ca` integration for the runs that need it, with `--ca` for
-one run or `ca` in `AGENT_CAPSULE_WITH` for every run:
+in PEM form and turn on the `ca` integration for the runs that need it, with `--with ca` for one run
+or `ca` in `AGENT_CAPSULE_WITH` for every run:
 
 ```sh
 export AGENT_CAPSULE_CA_CERTS=/usr/local/share/ca-certificates/corp-root.crt
-agent-capsule --ca .
+agent-capsule --with ca .
 ```
 
 - The variable alone mounts nothing, so it is safe to export from a shell profile.

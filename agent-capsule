@@ -13,7 +13,6 @@
 #   --keep-id              run with the host UID and GID inside
 #   --with LIST            turn integrations on for this run, or use list or none
 #   -m, --mount SPEC       mount SRC[:DEST][:ro], repeatable
-#   --ca                   add ca to this run's integrations
 #   --vault[=PATH]         add vault to this run's integrations, from PATH if given
 #   --no-vault             leave vault and worklog out of this run
 #   --shared-rules PATH    select the global rules file
@@ -152,9 +151,6 @@ done
 # that. Age is the only signal for it: the bundle hash cannot see upstream move.
 MAX_IMAGE_AGE_DAYS="${AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS:-7}"
 
-# Each rebuild strands the image it replaced. Set to 0 to keep them.
-PRUNE_IMAGES="${AGENT_CAPSULE_PRUNE:-1}"
-
 # CLI to run inside the capsule. --agent overrides this. Only the selected CLI is
 # installed, so changing it rebuilds the image.
 AGENT="${AGENT_CAPSULE_AGENT:-claude}"
@@ -178,16 +174,16 @@ AUTH_ROOT_DIR="$STATE_DIR/auth-home"
 # One rules file for every agent; only the in-container mount target differs
 # per agent (AGENT_RULES_REL).
 SHARED_RULES="${AGENT_CAPSULE_SHARED_RULES:-$STATE_DIR/CLAUDE.md}"
-SHARED_RULES_ENABLED="${AGENT_CAPSULE_SHARED_RULES_ENABLED:-1}"
-SHARED_RULES_READONLY="${AGENT_CAPSULE_SHARED_RULES_READONLY:-1}"
+SHARED_RULES_ENABLED=1
+SHARED_RULES_READONLY=1
 
 # Worklog procedure override. The default is $STATE_DIR/log-work.md, used when it exists and never created.
 WORKLOG_PROCEDURE="${AGENT_CAPSULE_WORKLOG_PROCEDURE:-}"
 
 # Claude project memory is keyed by project, not session, so parallel agents on one
 # repo pool what they learn. Read-write by default: agents must write to share it.
-SHARED_MEMORY_ENABLED="${AGENT_CAPSULE_SHARED_MEMORY_ENABLED:-1}"
-SHARED_MEMORY_READONLY="${AGENT_CAPSULE_SHARED_MEMORY_READONLY:-0}"
+SHARED_MEMORY_ENABLED=1
+SHARED_MEMORY_READONLY=0
 
 DEFAULT_MEMORY="${AGENT_CAPSULE_MEMORY:-8g}"
 DEFAULT_CPUS="${AGENT_CAPSULE_CPUS:-4}"
@@ -199,7 +195,7 @@ SHARE_AUTH="${AGENT_CAPSULE_SHARE_AUTH:-1}"
 VAULT_DIR="${AGENT_CAPSULE_VAULT:-}"
 VAULT_DEST="${AGENT_CAPSULE_VAULT_DEST:-/vault}"
 
-# PEM file of the private CAs that --ca makes the capsule trust. Set alone, it mounts nothing.
+# PEM file of the private CAs that the ca integration makes the capsule trust. Set alone, it mounts nothing.
 CA_CERTS="${AGENT_CAPSULE_CA_CERTS:-}"
 
 # The host gh account whose token --with github hands over; empty means gh's active one.
@@ -615,13 +611,11 @@ AUTH_LOGIN=0
 KEEP_ID="${AGENT_CAPSULE_KEEPID:-0}"
 OFFLINE="${AGENT_CAPSULE_OFFLINE:-0}"
 SESSION_NAME="${AGENT_CAPSULE_SESSION:-}"
-DISABLE_SHARED_RULES=0
 SHARED_RULES_EXPLICIT=0
 SESSION_EXPLICIT=0
 # --vault, --vault=PATH and --no-vault add or remove vault once the list is read; the
-# last one wins. --ca adds ca the same way.
+# last one wins.
 VAULT_SHORTCUT=""
-CA_SHORTCUT=0
 MOUNT_SPECS=()
 PRUNE_TARGET=""
 PRUNE_DAYS=30
@@ -660,10 +654,6 @@ while [[ "${1:-}" == -* ]]; do
       OFFLINE=1
       shift
       ;;
-    --ca)
-      CA_SHORTCUT=1
-      shift
-      ;;
     --auth-login)
       AUTH_LOGIN=1
       shift
@@ -695,12 +685,11 @@ while [[ "${1:-}" == -* ]]; do
         exit 1
       }
       SHARED_RULES="$2"
-      SHARED_RULES_ENABLED=1
       SHARED_RULES_EXPLICIT=1
       shift 2
       ;;
     --no-shared-rules)
-      DISABLE_SHARED_RULES=1
+      SHARED_RULES_ENABLED=0
       shift
       ;;
     --shared-rules-rw)
@@ -837,9 +826,6 @@ ENV_PASS=(
 # Per-project memory is a Claude Code mechanism; other agents get it disabled
 # outright (the memory flags become accepted no-ops).
 [[ "$AGENT" == "claude" ]] || SHARED_MEMORY_ENABLED=0
-if [[ "$DISABLE_SHARED_RULES" == "1" ]]; then
-  SHARED_RULES_ENABLED=0
-fi
 
 # --auth-login runs in its own dedicated home, so an explicit --session would
 # be silently ignored. Reject the combination instead. A session coming from
@@ -930,8 +916,6 @@ fi
 prune_superseded_images() {
   local removed=0
   local image_id
-
-  [[ "$PRUNE_IMAGES" != "0" ]] || return 0
 
   while read -r image_id; do
     [[ -n "$image_id" ]] || continue
@@ -1059,7 +1043,6 @@ case "$VAULT_SHORTCUT" in
     REQUESTED_EXTRAS=("${kept_extras[@]}")
     ;;
 esac
-[[ "$CA_SHORTCUT" == "0" ]] || REQUESTED_EXTRAS+=(ca)
 
 # Authentication uses a dedicated home, without integrations, the vault or project memory.
 # A private CA stays, since the login may have to reach a server behind it.
@@ -1091,10 +1074,11 @@ for extra in "${KNOWN_EXTRAS[@]}"; do
   done
 done
 
-# 0.3 mounted the vault from this variable; vault in the list does that now.
-if [[ -n "${AGENT_CAPSULE_MOUNT_VAULT:-}" ]]; then
-  echo ">> Vault   : AGENT_CAPSULE_MOUNT_VAULT is no longer read; add vault to AGENT_CAPSULE_WITH." >&2
-fi
+# Dropped after 0.4. Two of them could turn a mount off, so a leftover one is named, not ignored.
+for removed in AGENT_CAPSULE_PRUNE AGENT_CAPSULE_SHARED_RULES_ENABLED AGENT_CAPSULE_SHARED_RULES_READONLY \
+  AGENT_CAPSULE_SHARED_MEMORY_ENABLED AGENT_CAPSULE_SHARED_MEMORY_READONLY; do
+  [[ -z "${!removed:-}" ]] || echo ">> Config  : $removed is no longer read; see docs/upgrading.md" >&2
+done
 
 # The tool list is read like --with: case folded, comma separated, canonical order.
 TOOLS=""
@@ -1352,16 +1336,6 @@ add_mount() { # src dest [ro]
 # ----------------------------------------------------------------------------
 # Prepare persistent dirs
 # ----------------------------------------------------------------------------
-# 0.1 kept one shared authentication home; 0.2 splits it per agent. Leaving the
-# old one in place would silently mix two agents' credentials, so refuse. Every
-# other 0.1 artifact is inert, and docs/upgrading.md lists the migration steps.
-if [[ -e "$AUTH_ROOT_DIR/.claude" ]]; then
-  echo "Authentication state from agent-capsule 0.1: $AUTH_ROOT_DIR/.claude" >&2
-  echo "No files were changed. Read the 'Upgrading from 0.1' section:" >&2
-  echo "https://github.com/Niahh/agent-capsule/blob/main/docs/upgrading.md#upgrading-from-01" >&2
-  exit 1
-fi
-
 mkdir -p "$BUILD_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
 chmod 700 "$STATE_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR" 2>/dev/null || true
 

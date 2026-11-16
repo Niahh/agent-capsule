@@ -59,7 +59,6 @@ _arguments -S \
   '--keep-id[run with the host UID and GID inside]' \
   '--with=[activate integrations]:integrations:_agent_capsule_extras' \
   '*'{-m,--mount=}'[mount SRC\[:DEST\]\[:ro\]]:mount spec:_files' \
-  '--ca[add ca to this run: trust the CAs in AGENT_CAPSULE_CA_CERTS]' \
   '--vault=-[add vault to this run, from the directory given after =]::vault:_files -/' \
   '--no-vault[leave the vault and worklog out of this run]' \
   '--shared-rules=[select the global rules file]:rules file:_files' \
