@@ -38,8 +38,8 @@
 #   gitlab lends glab the host's glab login for AGENT_CAPSULE_GITLAB_HOST, and needs the glab tool.
 #
 # Tools, built into the image from AGENT_CAPSULE_TOOLS:
-#   gh, glab, hurl (hurl and hurlfmt), jq, kubernetes (kubectl and helm), sops (sops and age),
-#   talos (talosctl), task, yq
+#   gh, glab, golangci-lint, hurl (hurl and hurlfmt), jq, kubernetes (kubectl and helm),
+#   sops (sops and age), talos (talosctl), task, yq
 #
 # Documentation: https://github.com/Niahh/agent-capsule
 #
@@ -166,7 +166,7 @@ KNOWN_EXTRAS=(anydoc ca explain-diff github gitlab superpowers vault worklog)
 
 # CLIs built into the image, chosen once per user rather than per run: a change to
 # the list rebuilds the image, and --with never does.
-KNOWN_TOOLS=(gh glab hurl jq kubernetes sops talos task yq)
+KNOWN_TOOLS=(gh glab golangci-lint hurl jq kubernetes sops talos task yq)
 
 AUTH_ROOT_DIR="$STATE_DIR/auth-home"
 
