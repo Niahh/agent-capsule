@@ -29,6 +29,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # bind-mounted from the host session home at runtime. Bundled skills live under
 # /opt/agent-capsule/skills/<integration>/<skill>/, and the entrypoint links those of
 # the selected integrations into the agent's skills dir.
+
+# The skill runs the CLI through npx, which downloads its own latest copy: point it at the
+# installed one, which works offline and follows ANYDOC_VERSION.
 ARG ANYDOC_VERSION=""
 RUN npm install -g "@firecrawl/anydoc@${ANYDOC_VERSION:-latest}" \
     && anydoc_installed="$(node -p "require('$(npm root -g)/@firecrawl/anydoc/package.json').version")" \
@@ -36,6 +39,7 @@ RUN npm install -g "@firecrawl/anydoc@${ANYDOC_VERSION:-latest}" \
     && skill_dir=/opt/agent-capsule/skills/anydoc/convert-documents-to-markdown \
     && mkdir -p "$skill_dir" \
     && curl -sSfL "$anydoc_raw/skills/convert-documents-to-markdown/SKILL.md" -o "$skill_dir/SKILL.md" \
+    && sed -i 's|npx -y @firecrawl/anydoc |anydoc |' "$skill_dir/SKILL.md" \
     && npm cache clean --force
 
 # Pinned to a gist revision, so image rebuilds are reproducible.
