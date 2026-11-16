@@ -280,6 +280,9 @@ RUN case "$AGENT" in \
 COPY entrypoint.sh /usr/local/bin/agent-capsule-entrypoint.sh
 # Inert unless --plugin-dir names it.
 COPY plugins/worklog /opt/worklog/plugin
+# COPY keeps the modes of the build context, and a checkout cloned under umask 077 has
+# private files, which the other user that --keep-id runs as could not read.
+RUN chmod 0755 /usr/local/bin/agent-capsule-entrypoint.sh && chmod -R a+rX /opt/worklog/plugin
 
 ENV HOME=/home/dev \
     GOPATH=/home/dev/go \

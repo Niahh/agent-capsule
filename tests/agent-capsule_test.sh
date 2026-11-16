@@ -1393,16 +1393,13 @@ AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" \
   run_capsule --with none --shell --session worklog-unselected "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'CALL=build'
 
-# Nix store sources are read-only, and a copy of them must still be replaceable.
-new_case build-context-read-only
+# The build reads the Dockerfile's own directory in place, since it is read-only in the Nix store.
+new_case build-in-place
 copy_build_context
-chmod -R a-w "$CASE_DIR/plugins/worklog"
 AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" \
-  run_capsule --build --shell --session worklog-readonly "$ROOT_DIR"
-chmod -R a-w "$CAPSULE_HOME/build/context/plugins/worklog"
-AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" \
-  run_capsule --build --shell --session worklog-readonly "$ROOT_DIR"
-[[ -w "$CAPSULE_HOME/build/context/plugins/worklog/procedure.md" ]] || fail "the context copy is read-only"
+  run_capsule --build --shell --session build-in-place "$ROOT_DIR"
+assert_arg_after "$PODMAN_LOG" -f "$CASE_DIR/Dockerfile"
+grep -qxF "ARG=$CASE_DIR" "$PODMAN_LOG" || fail "the build context is not the Dockerfile's directory"
 
 new_case worklog-plugin-missing
 copy_build_context
@@ -1412,11 +1409,6 @@ assert_contains "$OUTPUT" 'Container plugin not found:'
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 # The agent runs as the host UID under --keep-id, so the image files must not inherit a private umask.
-new_case worklog-umask
-(umask 077; run_capsule --shell --session worklog-umask "$ROOT_DIR")
-plugin_mode="$(file_mode "$CAPSULE_HOME/build/context/plugins/worklog/hooks/worklog.mjs")"
-[[ "${plugin_mode: -1}" -ge 4 ]] || fail "plugin file is not world-readable: $plugin_mode"
-
 # The project is the vault itself, inside it, or a sibling whose name only starts like the vault's.
 new_case worklog-in-vault
 notes_dir="$CASE_DIR/notes"
@@ -1440,7 +1432,7 @@ new_case forced-build
 run_capsule --build --shell --session forced-build "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=--pull=always'
 assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
-assert_contains "$PODMAN_LOG" "ARG=$CAPSULE_HOME/build/context"
+assert_arg_after "$PODMAN_LOG" -f "$ROOT_DIR/Dockerfile"
 
 new_case telemetry-env-by-name
 SUPERPOWERS_DISABLE_TELEMETRY=superpowers-secret \
