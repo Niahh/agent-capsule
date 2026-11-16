@@ -26,8 +26,8 @@ Selection and image lifecycle:
 
 - `AGENT_CAPSULE_AGENT=claude`: default agent (`claude`, `codex`, or `opencode`).
 - `AGENT_CAPSULE_WITH=`: comma-separated default integrations.
-- `AGENT_CAPSULE_TOOLS=`: comma-separated tools built into the image: `gh`, `glab`, `hurl`, `jq`,
-  `kubernetes`, `sops`, `talos`, `task`, `yq`. A change rebuilds the image once.
+- `AGENT_CAPSULE_TOOLS=`: comma-separated tools built into the image, from the
+  [tools table](../README.md#tools-and-integrations). A change rebuilds the image once.
 - `AGENT_CAPSULE_IMAGE=agent-capsule-dev`: image name, tagged with the agent's name; a
   full tagged reference is one image that every agent shares.
 - `AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=7`: days between full refreshes; `0` disables
@@ -37,7 +37,7 @@ Selection and image lifecycle:
 - `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile. Its directory is
   the build context, so `entrypoint.sh`, `install-release.sh` and `plugins/worklog/` must sit
   beside it.
-- `AGENT_CAPSULE_*_VERSION=`: optional tool pins listed under
+- `AGENT_CAPSULE_*_VERSION=`: optional tool pins, which `agent-capsule --versions` lists. See
   [Tool versions and upgrades](#tool-versions-and-upgrades).
 
 Sessions and runtime limits:
@@ -99,31 +99,12 @@ agent-capsule --build .
 ```
 
 The variable must stay set on later runs, or the tool goes back to tracking
-latest. The available variables are:
-
-```text
-AGENT_CAPSULE_CLAUDE_CODE_VERSION
-AGENT_CAPSULE_CODEX_VERSION
-AGENT_CAPSULE_OPENCODE_VERSION
-AGENT_CAPSULE_ANYDOC_VERSION
-AGENT_CAPSULE_MCPVAULT_VERSION
-AGENT_CAPSULE_SUPERPOWERS_VERSION
-AGENT_CAPSULE_GOLANGCI_LINT_VERSION
-AGENT_CAPSULE_KUBECTL_VERSION
-AGENT_CAPSULE_HELM_VERSION
-AGENT_CAPSULE_TALOSCTL_VERSION
-AGENT_CAPSULE_GH_VERSION
-AGENT_CAPSULE_GLAB_VERSION
-AGENT_CAPSULE_YQ_VERSION
-AGENT_CAPSULE_TASK_VERSION
-AGENT_CAPSULE_SOPS_VERSION
-AGENT_CAPSULE_HURL_VERSION
-```
+latest. `agent-capsule --versions` lists every pin with the variable that sets it, and
+prints `latest` for everything unpinned.
 
 Superpowers, golangci-lint, kubectl, Helm, talosctl, gh, glab, yq, Task, and sops use Git tags,
 including the leading `v`. jq and age are the base image's Debian packages and cannot be pinned.
 Hurl tags carry no `v`, so its pin is a plain version such as `8.1.0`.
-`agent-capsule --versions` prints `latest` for everything unpinned.
 The default base tags are the floating `node:trixie-slim` and `golang:trixie` tags.
 Set `AGENT_CAPSULE_NODE_TAG` or `AGENT_CAPSULE_GO_TAG` to override them.
 
