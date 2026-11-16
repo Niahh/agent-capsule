@@ -16,6 +16,7 @@
 - The image is built in place from the Dockerfile's directory, which now also needs
   `install-release.sh`. Copy it there if you installed by hand or set `AGENT_CAPSULE_DOCKERFILE`.
   `~/.agent-capsule/build/` is no longer used; delete it.
+- `agent-capsule --versions` ends each line with the variable that sets the pin.
 
 ## Upgrading from 0.3
 

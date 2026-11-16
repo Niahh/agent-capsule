@@ -502,16 +502,19 @@ assert_contains "$OUTPUT" "agent-capsule $LAUNCHER_VERSION"
 mapfile -t PIN_ROWS < <(sed -n '/^PINS=(/,/^)/s/^  "\(.*\)"$/\1/p' "$SCRIPT")
 ((${#PIN_ROWS[@]} > 0)) || fail "no pin table in the launcher"
 
-# --versions prints every pin in a fixed order, latest when unset. Checked byte for
-# byte, unpinned and with every pin set.
+# The launcher's tool list, read once like the pin table.
+read -r -a KNOWN_TOOL_NAMES <<<"$(sed -n 's/^KNOWN_TOOLS=(\(.*\))$/\1/p' "$SCRIPT")"
+((${#KNOWN_TOOL_NAMES[@]} > 0)) || fail "no tool list in the launcher"
+tool_build_arg() { # tool
+  printf 'TOOL_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"
+}
+
+# --versions prints every pin in the pin table's order, with the variable that sets it and
+# latest when unset. Checked byte for byte, unpinned and with every pin set.
 new_case versions-output
 run_capsule --versions
-expected_versions="$(printf '%s\n' "agent-capsule $LAUNCHER_VERSION" 'claude-code latest' 'codex latest' \
-  'opencode latest' 'anydoc latest' 'mcpvault latest' 'superpowers latest' 'golangci-lint latest' \
-  'kubectl latest' 'helm latest' 'talosctl latest' 'gh latest' 'glab latest' 'yq latest' 'task latest' \
-  'sops latest' 'hurl latest')"
-[[ "$(<"$OUTPUT")" == "$expected_versions" ]] || fail "unpinned --versions changed: $(<"$OUTPUT")"
 pin_env=()
+expected_unpinned="agent-capsule $LAUNCHER_VERSION"
 expected_versions="agent-capsule $LAUNCHER_VERSION"
 pin_index=0
 for row in "${PIN_ROWS[@]}"; do
@@ -520,8 +523,10 @@ for row in "${PIN_ROWS[@]}"; do
   pin_value="1.0.$pin_index"
   [[ "$pin_kind" != tag ]] || pin_value="v$pin_value"
   pin_env+=("AGENT_CAPSULE_$pin_var=$pin_value")
-  expected_versions+=$'\n'"$pin_tool $pin_value"
+  expected_unpinned+=$'\n'"$pin_tool latest (AGENT_CAPSULE_$pin_var)"
+  expected_versions+=$'\n'"$pin_tool $pin_value (AGENT_CAPSULE_$pin_var)"
 done
+[[ "$(<"$OUTPUT")" == "$expected_unpinned" ]] || fail "unpinned --versions changed: $(<"$OUTPUT")"
 (export "${pin_env[@]}" && run_capsule --versions)
 [[ "$(<"$OUTPUT")" == "$expected_versions" ]] || fail "pinned --versions changed: $(<"$OUTPUT")"
 assert_not_contains "$PODMAN_LOG" 'CALL='
@@ -566,8 +571,8 @@ assert_contains "$SCRIPT" "GO_TAG=\"\${AGENT_CAPSULE_GO_TAG:-trixie}\""
 assert_contains "$DOCKERFILE" 'ARG NODE_TAG=trixie-slim'
 assert_contains "$DOCKERFILE" 'ARG GO_TAG=trixie'
 # A bare `docker build .` must leave the optional CLIs out, like the launcher does.
-for tool_arg in TOOL_GH TOOL_GLAB TOOL_HURL TOOL_JQ TOOL_KUBERNETES TOOL_SOPS TOOL_TALOS TOOL_TASK TOOL_YQ; do
-  assert_contains "$DOCKERFILE" "ARG $tool_arg=0"
+for tool in "${KNOWN_TOOL_NAMES[@]}"; do
+  assert_contains "$DOCKERFILE" "ARG $(tool_build_arg "$tool")=0"
 done
 
 # An image older than the age limit is refreshed without the layer cache, or an
@@ -744,16 +749,16 @@ assert_not_contains "$PODMAN_LOG" 'WITH_'
 # in a fixed order. Without the variable, none is built in.
 new_case tools-build-args
 run_capsule --shell --session tools-none "$ROOT_DIR"
-for tool_arg in TOOL_GH=0 TOOL_GLAB=0 TOOL_HURL=0 TOOL_JQ=0 TOOL_KUBERNETES=0 TOOL_SOPS=0 TOOL_TALOS=0 \
-  TOOL_TASK=0 TOOL_YQ=0; do
-  assert_arg_after "$PODMAN_LOG" --build-arg "$tool_arg"
+for tool in "${KNOWN_TOOL_NAMES[@]}"; do
+  assert_arg_after "$PODMAN_LOG" --build-arg "$(tool_build_arg "$tool")=0"
 done
 assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=none'
 assert_contains "$OUTPUT" '>> Tools   : none'
 AGENT_CAPSULE_TOOLS=Talos,gh,talos run_capsule --shell --session tools-some "$ROOT_DIR"
-for tool_arg in TOOL_GH=1 TOOL_GLAB=0 TOOL_HURL=0 TOOL_JQ=0 TOOL_KUBERNETES=0 TOOL_SOPS=0 TOOL_TALOS=1 \
-  TOOL_TASK=0 TOOL_YQ=0; do
-  assert_arg_after "$PODMAN_LOG" --build-arg "$tool_arg"
+for tool in "${KNOWN_TOOL_NAMES[@]}"; do
+  selected=0
+  [[ "$tool" != gh && "$tool" != talos ]] || selected=1
+  assert_arg_after "$PODMAN_LOG" --build-arg "$(tool_build_arg "$tool")=$selected"
 done
 assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=gh,talos'
 assert_contains "$OUTPUT" '>> Tools   : gh,talos'
@@ -798,7 +803,7 @@ assert_contains "$PODMAN_LOG" 'ARG=preexisting:image'
 
 # kubernetes and talos are tools now, and every tool name in --with says where it goes.
 new_case tool-name-in-with
-for tool in gh glab hurl jq kubernetes sops talos task yq; do
+for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   run_capsule_fails --with "$tool" --shell --session tool-in-with "$ROOT_DIR"
   assert_contains "$OUTPUT" "$tool is a tool: add it to AGENT_CAPSULE_TOOLS, not --with."
   assert_not_contains "$PODMAN_LOG" 'CALL='
@@ -807,7 +812,7 @@ done
 new_case unknown-tool
 AGENT_CAPSULE_TOOLS=gh,terraform run_capsule_fails --shell --session unknown-tool "$ROOT_DIR"
 assert_contains "$OUTPUT" \
-  'Unknown tool in AGENT_CAPSULE_TOOLS: terraform (known: gh glab hurl jq kubernetes sops talos task yq)'
+  "Unknown tool in AGENT_CAPSULE_TOOLS: terraform (known: ${KNOWN_TOOL_NAMES[*]})"
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # A forge integration lends its CLI the host login, so the CLI must be a tool, from

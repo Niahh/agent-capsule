@@ -25,7 +25,7 @@
 #   --prune-sessions[=DAYS]
 #                          list whole sessions idle 30+ days, or DAYS
 #   --yes                  remove what a prune flag lists
-#   --versions             print configured tool versions
+#   --versions             print each tool pin and the variable that sets it
 #   --version              print the launcher version
 #   -h, --help             show this help
 #
@@ -773,7 +773,7 @@ while [[ "${1:-}" == -* ]]; do
       echo "agent-capsule $VERSION"
       for row in "${PINS[@]}"; do
         read -r pin_tool pin_var _ <<<"$row"
-        echo "$pin_tool $(selected_version "${PIN[$pin_var]}")"
+        echo "$pin_tool $(selected_version "${PIN[$pin_var]}") (AGENT_CAPSULE_$pin_var)"
       done
       exit 0
       ;;
