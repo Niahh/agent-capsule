@@ -35,7 +35,8 @@ Selection and image lifecycle:
 - `AGENT_CAPSULE_NODE_TAG=trixie-slim`: Node base image tag.
 - `AGENT_CAPSULE_GO_TAG=trixie`: Go toolchain image tag.
 - `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile. Its directory is
-  the build context, so `entrypoint.sh` and `plugins/worklog/` must sit beside it.
+  the build context, so `entrypoint.sh`, `install-release.sh` and `plugins/worklog/` must sit
+  beside it.
 - `AGENT_CAPSULE_*_VERSION=`: optional tool pins listed under
   [Tool versions and upgrades](#tool-versions-and-upgrades).
 

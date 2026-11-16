@@ -13,8 +13,9 @@
 
   To pass a flag on every run, wrap the launcher in a shell function, as
   [Profiles](profiles.md) does.
-- The image is built from the installed files in place. `~/.agent-capsule/build/` is no
-  longer used; delete it.
+- The image is built in place from the Dockerfile's directory, which now also needs
+  `install-release.sh`. Copy it there if you installed by hand or set `AGENT_CAPSULE_DOCKERFILE`.
+  `~/.agent-capsule/build/` is no longer used; delete it.
 
 ## Upgrading from 0.3
 

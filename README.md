@@ -41,13 +41,13 @@ limits. Everything else on the host stays out of reach.
 - bash 4.4 or later. macOS ships bash 3.2 as `/bin/bash`, so install a current one,
   for example with Homebrew.
 - `make` for `make install` (or copy `agent-capsule`, `Dockerfile`,
-  `entrypoint.sh`, and the `plugins/` directory manually)
+  `entrypoint.sh`, `install-release.sh`, and the `plugins/` directory manually)
 
 ## Install
 
 ```sh
 make install                    # -> ~/.local/bin/agent-capsule
-                                #    ~/.local/share/agent-capsule/{Dockerfile,entrypoint.sh,plugins/}
+                                #    ~/.local/share/agent-capsule/{Dockerfile,entrypoint.sh,install-release.sh,plugins/}
 make install PREFIX=/usr/local  # alternative destination
 make uninstall                  # remove what make install copied
 nix profile install github:Niahh/agent-capsule  # or with Nix
