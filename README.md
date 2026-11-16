@@ -57,7 +57,7 @@ To update, pull the repository and run `make install` again.
 
 Each agent gets its own image, tagged with the agent's name. It builds on first run
 and again when your tool list changes, never because of `--with`. Each rebuild also
-removes the untagged image it replaced, which `AGENT_CAPSULE_PRUNE=0` disables. Podman keeps layers that images
+removes the untagged image it replaced. Podman keeps layers that images
 share, and cannot remove an image a running container still uses. So the guarantee is
 one tagged runnable image, not one object in container storage.
 
@@ -81,7 +81,7 @@ agent-capsule --with worklog --vault="$HOME/Notes" .  # log significant work
 export AGENT_CAPSULE_TOOLS=gh,glab,kubernetes,talos   # CLIs in your image: gh, glab, kubectl, helm, talosctl
 agent-capsule --with github .                   # gh with the host gh login, git over HTTPS
 agent-capsule --with gitlab .                   # glab with the host glab login, git over HTTPS
-agent-capsule --ca .                            # trust a private CA to reach self-hosted resources
+agent-capsule --with ca .                       # trust a private CA to reach self-hosted resources
 agent-capsule . -- -p "explain this repo"       # args after -- go to the agent
 agent-capsule . -- -p "list the TODOs" > out.md # only the answer reaches stdout
 agent-capsule --agent codex --auth-login        # once: log in to Codex instead
@@ -138,7 +138,6 @@ Integrations are turned on per run with `--with`, or by default with
 - `--with NAME[,NAME]`: turn integrations on for this run; `list` prints them and `none` clears
   the selection.
 - `-m, --mount SRC[:DEST][:ro]`: add a file or directory bind mount; repeat as needed.
-- `--ca`: add `ca` to this run's integrations.
 - `--vault[=PATH]`: add `vault` to this run's integrations, from `PATH` if given.
 - `--no-vault`: leave `vault` and `worklog` out of this run.
 - `--shared-memory-ro`: mount Claude project memory read-only.

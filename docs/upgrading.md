@@ -1,5 +1,19 @@
 # Upgrading
 
+## Upgrading from 0.4
+
+- `--ca` is gone. Use `--with ca` for one run, or `ca` in `AGENT_CAPSULE_WITH`. `--with`
+  replaces the exported list, so a one-off addition is `--with "$AGENT_CAPSULE_WITH,ca"`.
+- These variables are no longer read, and the launcher names any that is still set:
+  - `AGENT_CAPSULE_SHARED_RULES_ENABLED=0` and `AGENT_CAPSULE_SHARED_RULES_READONLY=0`:
+    pass `--no-shared-rules` or `--shared-rules-rw` instead.
+  - `AGENT_CAPSULE_SHARED_MEMORY_ENABLED=0` and `AGENT_CAPSULE_SHARED_MEMORY_READONLY=1`:
+    pass `--no-shared-memory` or `--shared-memory-ro` instead.
+  - `AGENT_CAPSULE_PRUNE`: superseded images are always pruned.
+
+  To pass a flag on every run, wrap the launcher in a shell function, as
+  [Profiles](profiles.md) does.
+
 ## Upgrading from 0.3
 
 0.4 splits what the image holds from what a run turns on: the CLIs you list in
@@ -28,8 +42,8 @@ export AGENT_CAPSULE_VAULT="$HOME/Notes"
   `podman rmi agent-capsule-dev:latest`.
 - `vault` and `ca` are integrations. Replace `AGENT_CAPSULE_MOUNT_VAULT=1` and
   `mcpvault` with `vault` in `AGENT_CAPSULE_WITH`: `mcpvault` fails as unknown, and the
-  variable only prints a notice. `--vault`, `--no-vault` and `--ca` still work for one
-  run, and now add to the list instead of replacing it.
+  variable only prints a notice. `--vault` and `--no-vault` still work for one run, and
+  now add to the list instead of replacing it.
 - anydoc works with every agent: its skill is linked like explain-diff's instead of
   being loaded as a Claude plugin. `AGENT_CAPSULE_SKILLS_VERSION` is no longer read.
 - `--with` errors say "integration" instead of "extra tool": `Unknown integration: NAME`.

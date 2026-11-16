@@ -416,6 +416,24 @@ chmod 0644 "$rules_file"
 run_capsule --shell --session rules-mode --shared-rules "$rules_file" "$ROOT_DIR"
 [[ "$(file_mode "$rules_file")" == "644" ]] || fail "shared rules mode changed"
 
+# Only flags change the rules and memory mounts. A variable 0.4 read for them is named, not obeyed.
+new_case rules-and-memory-flags
+AGENT_CAPSULE_SHARED_RULES_ENABLED=0 AGENT_CAPSULE_SHARED_MEMORY_READONLY=1 \
+  run_capsule --shell --session mount-flags "$ROOT_DIR"
+assert_contains "$OUTPUT" 'AGENT_CAPSULE_SHARED_RULES_ENABLED is no longer read'
+assert_contains "$OUTPUT" 'AGENT_CAPSULE_SHARED_MEMORY_READONLY is no longer read'
+assert_contains "$OUTPUT" '/home/dev/.claude/CLAUDE.md (read-only)'
+assert_contains "$OUTPUT" '(shared per-project, read-write)'
+run_capsule --shell --session mount-flags --shared-rules-rw --shared-memory-ro "$ROOT_DIR"
+assert_contains "$OUTPUT" '/home/dev/.claude/CLAUDE.md (read-write)'
+assert_contains "$OUTPUT" '(shared per-project, read-only)'
+# --no-shared-rules wins wherever --shared-rules stands.
+run_capsule --shell --session mount-flags --no-shared-rules --shared-rules "$CAPSULE_HOME/CLAUDE.md" \
+  --no-shared-memory "$ROOT_DIR"
+assert_contains "$OUTPUT" '>> Rules   : disabled'
+assert_not_contains "$OUTPUT" '>> ProjMem'
+assert_not_contains "$PODMAN_LOG" '/home/dev/.claude/CLAUDE.md'
+
 # The default rules file is created, and created private.
 new_case rules-default-private
 run_capsule --shell --session rules-default "$ROOT_DIR"
@@ -929,7 +947,7 @@ assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/ca'
 assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
 
 # A configured CA file alone exposes nothing, so it is safe to export from a shell
-# profile: only --ca mounts it. Nor is the file checked, so a stale path blocks no run.
+# profile: only ca in the integrations mounts it. Nor is the file checked, so a stale path blocks no run.
 new_case ca-configured-only
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE-----\n' > "$CASE_DIR/corp.pem"
 for configured_ca in "$CASE_DIR/corp.pem" "$CASE_DIR/missing.pem"; do
@@ -939,9 +957,9 @@ for configured_ca in "$CASE_DIR/corp.pem" "$CASE_DIR/missing.pem"; do
   assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
 done
 
-# --ca without a file to trust stops the launch before podman runs.
+# ca without a file to trust stops the launch before podman runs.
 new_case ca-unset
-run_capsule_fails --ca --shell --session ca-unset "$ROOT_DIR"
+run_capsule_fails --with ca --shell --session ca-unset "$ROOT_DIR"
 assert_contains "$OUTPUT" 'AGENT_CAPSULE_CA_CERTS'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
@@ -954,7 +972,7 @@ new_case ca-certificates-only
   printf -- '-----BEGIN PRIVATE KEY-----\nMIGHcapsuleSecretKey\n-----END PRIVATE KEY-----\n'
   printf -- '-----BEGIN CERTIFICATE-----\r\nMIIBcapsuleRootTwo\r\n-----END CERTIFICATE-----\r\n'
 } > "$CASE_DIR/corp.pem"
-AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --ca --shell --session ca-on "$ROOT_DIR"
+AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --with ca --shell --session ca-on "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
 assert_not_contains "$PODMAN_LOG" 'MIIBcapsuleRoot'
 assert_contains "$OUTPUT" '2 certificates'
@@ -972,27 +990,24 @@ new_case ca-bad-file
 printf -- '-----BEGIN PRIVATE KEY-----\nMIGHcapsuleSecretKey\n-----END PRIVATE KEY-----\n' \
   > "$CASE_DIR/key-only.pem"
 for bad_ca in "$CASE_DIR/missing.pem" "$CASE_DIR/key-only.pem"; do
-  AGENT_CAPSULE_CA_CERTS="$bad_ca" run_capsule_fails --ca --shell --session ca-bad "$ROOT_DIR"
+  AGENT_CAPSULE_CA_CERTS="$bad_ca" run_capsule_fails --with ca --shell --session ca-bad "$ROOT_DIR"
   assert_contains "$OUTPUT" "$bad_ca"
   assert_not_contains "$PODMAN_LOG" 'CALL='
 done
 
-# ca in the list does what --ca does, and --ca adds to the exported list.
+# ca in the exported list works like ca in --with, and still needs its file.
 new_case ca-in-with
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE-----\n' > "$CASE_DIR/corp.pem"
 AGENT_CAPSULE_WITH=ca AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --shell --session ca-in-with "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
-AGENT_CAPSULE_WITH=superpowers AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" \
-  run_capsule --ca --shell --session ca-in-with "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Extras  : ca, superpowers'
 AGENT_CAPSULE_WITH=ca run_capsule_fails --shell --session ca-in-with "$ROOT_DIR"
 assert_contains "$OUTPUT" 'ca needs AGENT_CAPSULE_CA_CERTS'
 
 # A login may need the CA to reach its server, but never the vault.
 new_case auth-login-keeps-ca
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE-----\n' > "$CASE_DIR/corp.pem"
-AGENT_CAPSULE_WITH=vault AGENT_CAPSULE_VAULT="$VAULT_DIR" AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" \
-  run_capsule --auth-login --ca --shell
+AGENT_CAPSULE_WITH=vault,ca AGENT_CAPSULE_VAULT="$VAULT_DIR" AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" \
+  run_capsule --auth-login --shell
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
 assert_not_contains "$PODMAN_LOG" ':/vault'
 
@@ -1539,7 +1554,7 @@ for entry in "${CAPSULE_ENV[@]}"; do
   [[ "$entry" == XDG_RUNTIME_DIR=* ]] || on_disk_env+=("$entry")
 done
 env "${on_disk_env[@]}" TMPDIR="$CASE_DIR/tmp" AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" \
-  "$BASH_BIN" "$SCRIPT" --ca --shell --session on-disk "$ROOT_DIR" > "$OUTPUT" 2>&1
+  "$BASH_BIN" "$SCRIPT" --with ca --shell --session on-disk "$ROOT_DIR" > "$OUTPUT" 2>&1
 assert_not_contains "$OUTPUT" 'kept in memory'
 assert_contains "$OUTPUT" "$CASE_DIR/tmp/agent-capsule-$UID"
 rm -rf "$CASE_DIR/tmp"
@@ -1722,14 +1737,6 @@ printf '%s\n' cccc3333 > "$PODMAN_DANGLING"
 run_capsule --shell --session prune-no-build "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 assert_not_contains "$PODMAN_LOG" 'CALL=rmi'
-
-new_case prune-images-disabled
-PODMAN_DANGLING="$CASE_DIR/dangling"
-printf '%s\n' dddd4444 > "$PODMAN_DANGLING"
-AGENT_CAPSULE_PRUNE=0 run_capsule --shell --session prune-disabled "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_not_contains "$PODMAN_LOG" 'CALL=rmi'
-assert_not_contains "$OUTPUT" '>> Pruned'
 
 # Pruning covers session homes only: your skills and plugins stay, however old.
 new_case prune-keeps-user-extras
