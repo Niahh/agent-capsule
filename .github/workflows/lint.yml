@@ -16,7 +16,8 @@ jobs:
           prefix="$RUNNER_TEMP/prefix"
           make install PREFIX="$prefix"
           for file in bin/agent-capsule share/agent-capsule/Dockerfile share/agent-capsule/entrypoint.sh \
-            share/bash-completion/completions/agent-capsule share/zsh/site-functions/_agent-capsule; do
+            share/agent-capsule/install-release.sh share/bash-completion/completions/agent-capsule \
+            share/zsh/site-functions/_agent-capsule; do
             test -f "$prefix/$file"
           done
           diff -r plugins/worklog "$prefix/share/agent-capsule/plugins/worklog"

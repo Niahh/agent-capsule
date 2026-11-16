@@ -305,7 +305,7 @@ mount_source() {
 # sources are read-only, so the copies are made writable.
 copy_build_context() {
   mkdir -p "$CASE_DIR/plugins"
-  cp "$ROOT_DIR/Dockerfile" "$ROOT_DIR/entrypoint.sh" "$CASE_DIR/"
+  cp "$ROOT_DIR/Dockerfile" "$ROOT_DIR/entrypoint.sh" "$ROOT_DIR/install-release.sh" "$CASE_DIR/"
   cp -R "$ROOT_DIR/plugins/worklog" "$CASE_DIR/plugins/worklog"
   chmod -R u+w "$CASE_DIR/entrypoint.sh" "$CASE_DIR/plugins/worklog"
 }
@@ -553,7 +553,9 @@ for row in "${PIN_ROWS[@]}"; do
     stage && ($0 == arg || index($0, arg "=") == 1) { found = 1 }
     END { exit !found }
   ' "$DOCKERFILE" || fail "$pin_var is not declared after FROM"
-  [[ "$pin_kind" != semver ]] || assert_contains "$DOCKERFILE" "\${$pin_var:-latest}"
+  # Empty means latest: npm installs spell the default out, install-release resolves it itself.
+  [[ "$pin_kind" != semver ]] || grep -qF -e "\${$pin_var:-latest}" -e "\"\$$pin_var\"" "$DOCKERFILE" ||
+    fail "$pin_var does not default to latest"
 done
 assert_contains "$DOCKERFILE" 'SUPERPOWERS_VERSION:-latest'
 assert_contains "$DOCKERFILE" "firecrawl/anydoc/v\$anydoc_installed"
@@ -1315,6 +1317,10 @@ new_case entrypoint-in-bundle-hash
 copy_build_context
 assert_edit_rebuilds "$CASE_DIR/entrypoint.sh" --shell --session entrypoint-hash "$ROOT_DIR"
 
+new_case install-release-in-bundle-hash
+copy_build_context
+assert_edit_rebuilds "$CASE_DIR/install-release.sh" --shell --session install-release-hash "$ROOT_DIR"
+
 new_case worklog-procedure-default
 run_capsule --with worklog --vault="$VAULT_DIR" --session worklog-on "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/worklog/plugin
@@ -1405,7 +1411,7 @@ new_case worklog-plugin-missing
 copy_build_context
 rm -rf "$CASE_DIR/plugins"
 AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule_fails --shell --session worklog-noplugin "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Container plugin not found:'
+assert_contains "$OUTPUT" "Container file not found: $CASE_DIR/plugins/worklog"
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 # The agent runs as the host UID under --keep-id, so the image files must not inherit a private umask.
