@@ -255,6 +255,6 @@ git clone https://example.com/my-plugin.git ~/.agent-capsule/plugins/claude/my-p
 - Names may contain letters, digits, dots, underscores and hyphens, and may not begin
   with a dot. Other folders are skipped with a notice.
 - A skill named like a bundled one stops the launch: rename yours.
-- `--auth-login` gets neither. The startup banner lists what was found, and in `--shell`
-  mode it shows the `--plugin-dir` flags to start claude with.
+- `--auth-login` gets neither. The startup banner lists what was found. In `--shell` mode, it
+  prints the command that starts the agent with them, as it does for every integration.
 - Each [profile](profiles.md) has its own folders. To share them, symlink them.

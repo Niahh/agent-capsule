@@ -203,23 +203,18 @@ GH_USER="${AGENT_CAPSULE_GH_USER:-}"
 # The one GitLab instance --with gitlab reaches: its glab config binds one token to one host.
 GITLAB_INSTANCE="${AGENT_CAPSULE_GITLAB_HOST:-gitlab.com}"
 
-# Claude receives capsule-generated MCP servers through a file in the session
-# home, which is bind-mounted at /home/dev, and the --mcp-config flag.
-MCP_CONFIG_BASENAME=".mcp-servers.json"
-CONTAINER_MCP_CONFIG="/home/dev/$MCP_CONFIG_BASENAME"
-
 # ----------------------------------------------------------------------------
 # Agent profiles
 # ----------------------------------------------------------------------------
-# Per-agent paths and commands. Adding an agent also needs a KNOWN_AGENTS entry, an
-# arm in the Dockerfile's AGENT case, and a look at the $AGENT checks here and in
-# entrypoint.sh.
+# Per-agent paths and commands. What an agent runs for the selected integrations is in
+# its <agent>_integrations function, under Command. Adding an agent needs both, a
+# KNOWN_AGENTS entry and an arm in the Dockerfile's AGENT case. Claude Code features
+# that no other agent has (memory, plugins, worklog) check for claude by name.
 KNOWN_AGENTS=(claude codex opencode)
 
 load_agent_profile() {
   case "$1" in
     claude)
-      AGENT_BIN=claude
       # What --auth-login runs; claude's login is in-app.
       AGENT_AUTH_CMD=(claude)
       # Copied from the auth home into new session homes (minus the live
@@ -230,26 +225,20 @@ load_agent_profile() {
       # Where the shared rules file is mounted, rel to /home/dev.
       AGENT_RULES_REL=".claude/CLAUDE.md"
       AGENT_SKILLS_REL=".claude/skills"
-      # flag: pass a generated file with --mcp-config.
-      # override: use CLI settings. env: merge invocation-scoped config.
-      AGENT_MCP_MODE="flag"
       # API keys, handed over through the runtime dir like the gh token.
       AGENT_SECRET_ENV=(ANTHROPIC_API_KEY)
       AGENT_AUTH_DEVICE_DEFAULT=0
       ;;
     codex)
-      AGENT_BIN=codex
       AGENT_AUTH_CMD=(codex login)
       AGENT_AUTH_COPY_PATHS=(.codex)
       AGENT_CRED_REL=.codex/auth.json
       AGENT_RULES_REL=.codex/AGENTS.md
       AGENT_SKILLS_REL=.codex/skills
-      AGENT_MCP_MODE="override"
       AGENT_SECRET_ENV=(OPENAI_API_KEY)
       AGENT_AUTH_DEVICE_DEFAULT=1
       ;;
     opencode)
-      AGENT_BIN=opencode
       AGENT_AUTH_CMD=(opencode auth login)
       # Nothing is copied: the live credentials mount suffices, and copying
       # .local/share/opencode would drag another session's transcripts along.
@@ -257,7 +246,6 @@ load_agent_profile() {
       AGENT_CRED_REL=".local/share/opencode/auth.json"
       AGENT_RULES_REL=".config/opencode/AGENTS.md"
       AGENT_SKILLS_REL=".config/opencode/skills"
-      AGENT_MCP_MODE="env"
       AGENT_SECRET_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY)
       AGENT_AUTH_DEVICE_DEFAULT=0
       ;;
@@ -1398,20 +1386,6 @@ if [[ "$AUTH_LOGIN" != "1" ]]; then
   fi
 fi
 
-# Rewritten on every run: the vault destination can change between invocations.
-if has_extra vault && [[ "$AGENT_MCP_MODE" == "flag" ]]; then
-  cat > "$HOME_DIR/$MCP_CONFIG_BASENAME" <<MCPCONFIG
-{
-  "mcpServers": {
-    "obsidian": {
-      "command": "mcpvault",
-      "args": ["$VAULT_DEST"]
-    }
-  }
-}
-MCPCONFIG
-fi
-
 DOCKERFILE_SRC="$(resolve_dockerfile)"
 # The Dockerfile's directory is the build context, used in place: every install layout puts
 # what it copies beside it, and the repository's .dockerignore keeps the rest out. Every image
@@ -1530,60 +1504,70 @@ release_build_lock
 # ----------------------------------------------------------------------------
 # Command
 # ----------------------------------------------------------------------------
-# Not --strict-mcp-config: a project's own .mcp.json must keep working alongside
-# the servers the capsule generates.
-MCP_ARGS=()
-if has_extra vault; then
-  case "$AGENT_MCP_MODE" in
-    flag) MCP_ARGS=(--mcp-config "$CONTAINER_MCP_CONFIG") ;;
-    override)
-      MCP_ARGS=(
-        -c "mcp_servers.obsidian.command=\"mcpvault\""
-        -c "mcp_servers.obsidian.args=[\"$VAULT_DEST\"]"
-      )
-      ;;
-  esac
-fi
+# What each agent needs to load the selected integrations: arguments go to
+# AGENT_RUN_ARGS, variables to ENV_ARGS.
+AGENT_RUN_ARGS=()
+ENV_ARGS=()
 
-INTEGRATION_ARGS=()
-if [[ "$AGENT" == "claude" ]]; then
+claude_integrations() {
+  local name
+
   if has_extra superpowers; then
-    INTEGRATION_ARGS+=(--plugin-dir /opt/superpowers/source)
+    AGENT_RUN_ARGS+=(--plugin-dir /opt/superpowers/source)
   fi
   if [[ "$WORKLOG_ENABLED" == "1" ]]; then
-    INTEGRATION_ARGS+=(--plugin-dir /opt/worklog/plugin)
+    AGENT_RUN_ARGS+=(--plugin-dir /opt/worklog/plugin)
   fi
   for name in "${USER_PLUGINS[@]}"; do
-    INTEGRATION_ARGS+=(--plugin-dir "/opt/agent-capsule/user-plugins/$name")
+    AGENT_RUN_ARGS+=(--plugin-dir "/opt/agent-capsule/user-plugins/$name")
   done
-fi
-
-# OpenCode merges inline configuration over its normal global and project
-# files. This keeps capsule additions per invocation and leaves user files
-# untouched. A local package path keeps Superpowers available offline.
-OPENCODE_RUNTIME_CONFIG=""
-if [[ "$AGENT" == "opencode" ]]; then
-  OPENCODE_CONFIG_ITEMS=()
-  if has_extra superpowers; then
-    OPENCODE_CONFIG_ITEMS+=('"plugin":["/opt/superpowers/source"]')
-  fi
+  # A file in the session home, rewritten on every run since the vault destination can
+  # change. Not --strict-mcp-config: a project's own .mcp.json must keep working.
   if has_extra vault; then
-    OPENCODE_CONFIG_ITEMS+=(
-      "\"mcp\":{\"obsidian\":{\"type\":\"local\",\"command\":[\"mcpvault\",\"$VAULT_DEST\"]}}"
+    cat > "$HOME_DIR/.mcp-servers.json" <<MCPCONFIG
+{
+  "mcpServers": {
+    "obsidian": {
+      "command": "mcpvault",
+      "args": ["$VAULT_DEST"]
+    }
+  }
+}
+MCPCONFIG
+    AGENT_RUN_ARGS+=(--mcp-config /home/dev/.mcp-servers.json)
+  fi
+}
+
+# Codex has no per-run plugin flag, so the entrypoint turns superpowers on and off.
+codex_integrations() {
+  if has_extra vault; then
+    AGENT_RUN_ARGS+=(
+      -c "mcp_servers.obsidian.command=\"mcpvault\""
+      -c "mcp_servers.obsidian.args=[\"$VAULT_DEST\"]"
     )
   fi
+}
 
-  if [[ "${#OPENCODE_CONFIG_ITEMS[@]}" -gt 0 ]]; then
-    OPENCODE_RUNTIME_CONFIG="{"
-    for item in "${OPENCODE_CONFIG_ITEMS[@]}"; do
-      [[ "$OPENCODE_RUNTIME_CONFIG" == "{" ]] || OPENCODE_RUNTIME_CONFIG+=","
-      OPENCODE_RUNTIME_CONFIG+="$item"
-    done
-    OPENCODE_RUNTIME_CONFIG+="}"
+# OpenCode merges inline configuration over its normal global and project files, so
+# capsule additions last one run and user files stay untouched. A local package path
+# keeps Superpowers available offline.
+opencode_integrations() {
+  local items=()
+
+  if has_extra superpowers; then
+    items+=('"plugin":["/opt/superpowers/source"]')
   fi
-fi
+  if has_extra vault; then
+    items+=("\"mcp\":{\"obsidian\":{\"type\":\"local\",\"command\":[\"mcpvault\",\"$VAULT_DEST\"]}}")
+  fi
+  if [[ "${#items[@]}" -gt 0 ]]; then
+    ENV_ARGS+=(-e "OPENCODE_CONFIG_CONTENT={$(IFS=,; printf '%s' "${items[*]}")}")
+  fi
+}
 
-RUN_CMD=("$AGENT_BIN" "${INTEGRATION_ARGS[@]}" "${MCP_ARGS[@]}" "${AGENT_ARGS[@]}")
+"${AGENT}_integrations"
+
+RUN_CMD=("$AGENT" "${AGENT_RUN_ARGS[@]}" "${AGENT_ARGS[@]}")
 if [[ "$AUTH_LOGIN" == "1" ]]; then
   if [[ "$AGENT_AUTH_DEVICE_DEFAULT" == "1" && "${#AGENT_ARGS[@]}" -eq 0 ]]; then
     RUN_CMD=("${AGENT_AUTH_CMD[@]}" --device-auth)
@@ -1591,13 +1575,10 @@ if [[ "$AUTH_LOGIN" == "1" ]]; then
     RUN_CMD=("${AGENT_AUTH_CMD[@]}" "${AGENT_ARGS[@]}")
   fi
 fi
-[[ "$SHELL_MODE" == "1" ]] && RUN_CMD=(bash)
 
 # ----------------------------------------------------------------------------
 # Environment passed to container
 # ----------------------------------------------------------------------------
-ENV_ARGS=()
-
 # The entrypoint activates only the integrations selected for this invocation.
 ENV_ARGS+=(-e "AGENT_CAPSULE_AGENT=$AGENT")
 ENV_ARGS+=(-e "AGENT_CAPSULE_WITH=$EXTRAS")
@@ -1620,10 +1601,6 @@ for key in "${ENV_PASS[@]}"; do
     ENV_ARGS+=(-e "$key")
   fi
 done
-
-if [[ -n "$OPENCODE_RUNTIME_CONFIG" ]]; then
-  ENV_ARGS+=(-e "OPENCODE_CONFIG_CONTENT=$OPENCODE_RUNTIME_CONFIG")
-fi
 
 # Herdr wrapper hint. The host foreground process is podman, while the agent
 # runs inside the container.
@@ -2009,36 +1986,13 @@ if has_extra vault; then
 fi
 
 if has_extra vault; then
-  if [[ "$AGENT_MCP_MODE" == "flag" ]]; then
-    if [[ "$SHELL_MODE" == "1" ]]; then
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (start it with: $AGENT_BIN --mcp-config $CONTAINER_MCP_CONFIG)"
-    else
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (server 'obsidian')"
-    fi
-  elif [[ "$AGENT_MCP_MODE" == "override" ]]; then
-    if [[ "$SHELL_MODE" == "1" ]]; then
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (start it with: codex -c" \
-        "'mcp_servers.obsidian.command=\"mcpvault\"' -c" \
-        "'mcp_servers.obsidian.args=[\"$VAULT_DEST\"]')"
-    else
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (server 'obsidian', configuration overrides)"
-    fi
-  else
-    if [[ "$SHELL_MODE" == "1" ]]; then
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (runtime config; start it with: $AGENT_BIN)"
-    else
-      echo ">> MCP     : mcpvault -> $VAULT_DEST (server 'obsidian', runtime config)"
-    fi
-  fi
+  echo ">> MCP     : mcpvault -> $VAULT_DEST (server 'obsidian')"
 fi
 
 if [[ "$WORKLOG_ENABLED" == "1" ]]; then
   worklog_line=">> Worklog : built-in procedure"
   if [[ -n "$WORKLOG_PROCEDURE_SRC" ]]; then
     worklog_line=">> Worklog : $WORKLOG_PROCEDURE_SRC -> /etc/agent-capsule/log-work.md"
-  fi
-  if [[ "$SHELL_MODE" == "1" ]]; then
-    worklog_line="$worklog_line (start claude with: --plugin-dir /opt/worklog/plugin)"
   fi
   echo "$worklog_line"
 fi
@@ -2049,19 +2003,12 @@ if [[ "${#USER_SKILLS[@]}" -gt 0 ]]; then
 fi
 if [[ "${#USER_PLUGINS[@]}" -gt 0 ]]; then
   user_list="$(printf '%s, ' "${USER_PLUGINS[@]}")"
-  plugins_line=">> Plugins : ${user_list%, }"
-  if [[ "$SHELL_MODE" == "1" ]]; then
-    plugin_flags="$(printf -- '--plugin-dir /opt/agent-capsule/user-plugins/%s ' "${USER_PLUGINS[@]}")"
-    plugins_line+=" (start claude with: ${plugin_flags% })"
-  fi
-  echo "$plugins_line"
+  echo ">> Plugins : ${user_list%, }"
 fi
 
 [[ "$AUTH_LOGIN" == "1" ]] && echo ">> Mode    : auth login"
-if [[ "$AUTH_LOGIN" == "1" && "$AGENT" == "codex" ]]; then
-  if [[ "$SHELL_MODE" == "1" ]]; then
-    echo ">> Login   : shell mode; run the login by hand: codex login --device-auth"
-  elif [[ "${#AGENT_ARGS[@]}" -eq 0 ]]; then
+if [[ "$AUTH_LOGIN" == "1" && "$AGENT" == "codex" && "$SHELL_MODE" != "1" ]]; then
+  if [[ "${#AGENT_ARGS[@]}" -eq 0 ]]; then
     echo ">> Login   : device-code flow; approve the code codex prints at the URL it shows, from any browser."
   else
     echo ">> Login   : custom login args; note the browser flow does not work" \
@@ -2069,6 +2016,12 @@ if [[ "$AUTH_LOGIN" == "1" && "$AGENT" == "codex" ]]; then
   fi
 fi
 [[ "$OFFLINE" == "1" ]] && echo ">> Network : disabled"
+# --shell runs bash instead, and the status says what would have run, in a form that
+# can be pasted: built from the same array, it cannot drift from it.
+if [[ "$SHELL_MODE" == "1" ]]; then
+  echo ">> Shell   : bash instead of $AGENT; start it with:$(printf ' %q' "${RUN_CMD[@]}")"
+  RUN_CMD=(bash)
+fi
 
 exec podman run "${TTY_ARGS[@]}" --rm --init \
   "${USER_ARGS[@]}" \

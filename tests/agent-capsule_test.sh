@@ -384,8 +384,7 @@ assert_contains "$PODMAN_LOG" "ARG=$user_plugins/my-plugin:/opt/agent-capsule/us
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/agent-capsule/user-plugins/my-plugin
 assert_not_contains "$PODMAN_LOG" 'not-a-plugin'
 run_capsule --shell --session plugins-claude "$ROOT_DIR"
-assert_contains "$OUTPUT" \
-  '>> Plugins : my-plugin (start claude with: --plugin-dir /opt/agent-capsule/user-plugins/my-plugin)'
+assert_contains "$OUTPUT" '>> Plugins : my-plugin'
 run_capsule --agent codex --session plugins-codex "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'user-plugins'
 
@@ -1435,10 +1434,21 @@ assert_not_contains "$PODMAN_LOG" 'ARG=/opt/worklog/plugin'
 run_capsule --with worklog --vault="$notes_dir" --session worklog-in-vault "$CASE_DIR/notes2"
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/worklog/plugin
 
-# A shell does not load the plugin, so the banner says how to.
-new_case worklog-shell-hint
-run_capsule --with worklog --vault="$VAULT_DIR" --shell --session worklog-shell "$ROOT_DIR"
-assert_contains "$OUTPUT" '(start claude with: --plugin-dir /opt/worklog/plugin)'
+# A shell starts no agent, so the status prints the command a normal run would start, in
+# a form that pastes back into the same arguments. Codex's -c values hold quotes and
+# brackets, so they are the ones that lose their quoting first.
+new_case shell-hint
+run_capsule --agent codex --with superpowers,vault --vault="$VAULT_DIR" --session shell-hint "$ROOT_DIR"
+mapfile -t started < <(sed -n '/^ARG=id-/,$ s/^ARG=//p' "$PODMAN_LOG" | tail -n +2)
+run_capsule --agent codex --with superpowers,vault --vault="$VAULT_DIR" --shell --session shell-hint "$ROOT_DIR"
+hint="$(sed -n 's/^>> Shell   : bash instead of codex; start it with: //p' "$OUTPUT")"
+[[ -n "$hint" ]] || fail "no shell hint"
+hinted=()
+eval "hinted=($hint)"
+[[ "$(printf '%s\n' "${hinted[@]}")" == "$(printf '%s\n' "${started[@]}")" ]] ||
+  fail "the hint is not what a run starts: $hint"
+run_capsule --agent codex --auth-login --shell
+assert_contains "$OUTPUT" 'start it with: codex login --device-auth'
 
 new_case forced-build
 run_capsule --build --shell --session forced-build "$ROOT_DIR"
