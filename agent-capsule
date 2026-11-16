@@ -168,7 +168,6 @@ KNOWN_EXTRAS=(anydoc ca explain-diff github gitlab superpowers vault worklog)
 # the list rebuilds the image, and --with never does.
 KNOWN_TOOLS=(gh glab hurl jq kubernetes sops talos task yq)
 
-BUILD_DIR="$STATE_DIR/build"
 AUTH_ROOT_DIR="$STATE_DIR/auth-home"
 
 # One rules file for every agent; only the in-container mount target differs
@@ -1336,7 +1335,7 @@ add_mount() { # src dest [ro]
 # ----------------------------------------------------------------------------
 # Prepare persistent dirs
 # ----------------------------------------------------------------------------
-mkdir -p "$BUILD_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
+mkdir -p "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
 chmod 700 "$STATE_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR" 2>/dev/null || true
 
 [[ "$AUTH_LOGIN" == "1" ]] || ensure_session_agent_marker "$HOME_DIR"
@@ -1415,16 +1414,17 @@ fi
 
 DOCKERFILE_SRC="$(resolve_dockerfile)"
 DOCKERFILE_HASH="$(sha256_file "$DOCKERFILE_SRC")"
-# The entrypoint ships beside the Dockerfile in every install layout, so
-# resolve_dockerfile already found its directory.
-ENTRYPOINT_SRC="$(dirname "$DOCKERFILE_SRC")/entrypoint.sh"
+# The Dockerfile's directory is the build context, used in place: every install layout puts
+# entrypoint.sh and plugins/ beside it, and the repository's .dockerignore keeps the rest out.
+BUILD_CONTEXT_DIR="$(dirname "$DOCKERFILE_SRC")"
+ENTRYPOINT_SRC="$BUILD_CONTEXT_DIR/entrypoint.sh"
 [[ -f "$ENTRYPOINT_SRC" ]] || {
   echo "Container entrypoint not found: $ENTRYPOINT_SRC" >&2
   exit 1
 }
 ENTRYPOINT_HASH="$(sha256_file "$ENTRYPOINT_SRC")"
 
-WORKLOG_PLUGIN_SRC="$(dirname "$DOCKERFILE_SRC")/plugins/worklog"
+WORKLOG_PLUGIN_SRC="$BUILD_CONTEXT_DIR/plugins/worklog"
 [[ -f "$WORKLOG_PLUGIN_SRC/.claude-plugin/plugin.json" ]] || {
   echo "Container plugin not found: $WORKLOG_PLUGIN_SRC" >&2
   exit 1
@@ -1447,7 +1447,6 @@ done
 HASH="$(printf '%s\n' \
   "$NODE_TAG" "$GO_TAG" "$AGENT" "$TOOLS" "${PIN_VALUES[@]}" "$DOCKERFILE_HASH" "$ENTRYPOINT_HASH" \
   "$WORKLOG_HASH" | sha256_stream)"
-BUILD_CONTEXT_DIR="$BUILD_DIR/context"
 
 # Freshness is checked inside the lock only. An unlocked pre-check would let runs
 # that do not build skip the lock, at the cost of a second inspect on runs that do.
@@ -1490,18 +1489,6 @@ if [[ "$AUTH_LOGIN" == "1" && "$FORCE_BUILD" != "1" && "$IMAGE_AGENT" == "$AGENT
 fi
 
 if [[ "$NEEDS_BUILD" == "1" ]]; then
-  mkdir -p "$BUILD_CONTEXT_DIR"
-  cp -f "$DOCKERFILE_SRC" "$BUILD_CONTEXT_DIR/Dockerfile"
-  cp -f "$ENTRYPOINT_SRC" "$BUILD_CONTEXT_DIR/entrypoint.sh"
-  chmod 0755 "$BUILD_CONTEXT_DIR/entrypoint.sh"
-  # Nix store copies are read-only, so make the previous copy removable first.
-  if [[ -e "$BUILD_CONTEXT_DIR/plugins" ]]; then
-    chmod -R u+w "$BUILD_CONTEXT_DIR/plugins"
-    rm -rf "$BUILD_CONTEXT_DIR/plugins"
-  fi
-  mkdir -p "$BUILD_CONTEXT_DIR/plugins"
-  cp -R "$WORKLOG_PLUGIN_SRC" "$BUILD_CONTEXT_DIR/plugins/worklog"
-  chmod -R u+w,a+rX "$BUILD_CONTEXT_DIR/plugins"
   BUILD_SELECTION_ARGS=(--build-arg "AGENT=$AGENT")
   for tool in "${KNOWN_TOOLS[@]}"; do
     build_arg="TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')"
@@ -1534,6 +1521,7 @@ if [[ "$NEEDS_BUILD" == "1" ]]; then
     --label "io.agent-capsule.refreshed-at=$REFRESHED_AT" \
     --label "io.agent-capsule.agent=$AGENT" \
     --label "io.agent-capsule.tools=${TOOLS:-none}" \
+    -f "$DOCKERFILE_SRC" \
     -t "$IMAGE_REF" "$BUILD_CONTEXT_DIR"
   prune_superseded_images
 fi

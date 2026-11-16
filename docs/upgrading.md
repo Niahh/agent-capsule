@@ -13,6 +13,8 @@
 
   To pass a flag on every run, wrap the launcher in a shell function, as
   [Profiles](profiles.md) does.
+- The image is built from the installed files in place. `~/.agent-capsule/build/` is no
+  longer used; delete it.
 
 ## Upgrading from 0.3
 

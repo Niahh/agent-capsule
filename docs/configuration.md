@@ -34,8 +34,8 @@ Selection and image lifecycle:
   refreshes based on age.
 - `AGENT_CAPSULE_NODE_TAG=trixie-slim`: Node base image tag.
 - `AGENT_CAPSULE_GO_TAG=trixie`: Go toolchain image tag.
-- `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile.
-  `entrypoint.sh` and `plugins/worklog/` must sit beside it.
+- `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile. Its directory is
+  the build context, so `entrypoint.sh` and `plugins/worklog/` must sit beside it.
 - `AGENT_CAPSULE_*_VERSION=`: optional tool pins listed under
   [Tool versions and upgrades](#tool-versions-and-upgrades).
 
@@ -138,7 +138,6 @@ CLAUDE.md                global rules mounted into every session, for every agen
 log-work.md              worklog procedure, when you write one
 skills/<name>/           your own skills, mounted into every session for every agent
 plugins/claude/<name>/   your own Claude Code plugins, loaded with --plugin-dir
-build/                   image build context
 ```
 
 Session names may contain letters, digits, dots, underscores, and hyphens, are 1 to
