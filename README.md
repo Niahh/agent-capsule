@@ -169,7 +169,7 @@ including image name, base tags, resource limits, paths, and volume options.
 - [Profiles](docs/profiles.md): a second login for the same agent, side by side.
 - [Shell completion](docs/shell-completion.md): bash and zsh setup.
 - [macOS](docs/macos.md): the Podman machine volumes.
-- [Upgrading](docs/upgrading.md): from 0.2 and from 0.1.
+- [Upgrading](docs/upgrading.md): from 0.4 and from 0.3.
 
 ## License
 

@@ -497,16 +497,6 @@ assert_not_contains "$PODMAN_LOG" 'CALL='
 run_capsule --version
 assert_contains "$OUTPUT" "agent-capsule $LAUNCHER_VERSION"
 
-# A config file left over from 0.2 is inert: never read, never an error.
-new_case leftover-0.2-config
-printf '%s\n' 'AGENT_CAPSULE_AGENT=codex' 'accidentally-pasted-secret' \
-  > "$CAPSULE_HOME/config"
-run_capsule --shell --session leftover-config "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Agent   : claude'
-assert_not_contains "$OUTPUT" 'accidentally-pasted-secret'
-assert_not_contains "$OUTPUT" '>> Config'
-assert_contains "$PODMAN_LOG" 'CALL=run'
-
 # The launcher's pin table, read once, so each pin case covers every tool.
 mapfile -t PIN_ROWS < <(sed -n '/^PINS=(/,/^)/s/^  "\(.*\)"$/\1/p' "$SCRIPT")
 ((${#PIN_ROWS[@]} > 0)) || fail "no pin table in the launcher"
@@ -698,16 +688,6 @@ for profile in \
   assert_arg_after "$PODMAN_LOG" "$image_id" "$command"
   assert_arg_after "$PODMAN_LOG" "$command" '--version'
 done
-
-# The shared 0.1 authentication home stops the launch without changing files.
-new_case legacy-auth-home
-legacy_credential="$CAPSULE_HOME/auth-home/.claude/.credentials.json"
-mkdir -p "$(dirname "$legacy_credential")"
-printf '%s\n' token > "$legacy_credential"
-run_capsule_fails --shell --session legacy-auth-home "$ROOT_DIR"
-assert_contains "$OUTPUT" "Authentication state from agent-capsule 0.1: $CAPSULE_HOME/auth-home/.claude"
-[[ "$(<"$legacy_credential")" == token ]] || fail "0.1 credential changed"
-assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 new_case auth-login-own-home
 for agent in claude codex opencode; do
@@ -1219,15 +1199,6 @@ AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --session vault-off "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" ':/vault'
 assert_not_contains "$PODMAN_LOG" '--mcp-config'
 
-# mcpvault left --with: the vault brings it. The variable that mounted the vault in 0.3
-# is no longer read, and says so.
-new_case mcpvault-and-mount-vault-gone
-run_capsule_fails --with mcpvault --shell --session mcpvault-gone "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Unknown integration: mcpvault'
-AGENT_CAPSULE_MOUNT_VAULT=1 AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --shell --session mount-vault "$ROOT_DIR"
-assert_contains "$OUTPUT" 'AGENT_CAPSULE_MOUNT_VAULT is no longer read; add vault to AGENT_CAPSULE_WITH.'
-assert_not_contains "$PODMAN_LOG" ':/vault'
-
 new_case claude-plugin-dirs
 run_capsule --agent claude --with superpowers,anydoc \
   --session claude-integrations "$ROOT_DIR"
@@ -1238,10 +1209,6 @@ assert_not_contains "$PODMAN_LOG" '/opt/anydoc'
 
 run_capsule --agent claude --with none --session claude-no-integrations "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'ARG=/opt/superpowers/source'
-
-new_case removed-hunkdiff
-run_capsule_fails --with hunkdiff --session removed-hunkdiff "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Unknown integration: hunkdiff'
 
 # API keys cross over like the gh token, as files under the runtime dir: podman would
 # store `-e NAME` values in the container config on disk.
@@ -1592,10 +1559,13 @@ new_case herdr-agent-divergence
 HERDR_AGENT=codex run_capsule --shell --session herdr-divergence "$ROOT_DIR"
 assert_contains "$OUTPUT" '>> Agent   : claude (HERDR_AGENT=codex)'
 
-new_case removed-shared-claude-md
-run_capsule_fails --shared-claude-md "$CASE_DIR/x.md" --shell --session removed-flag "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Unknown option: --shared-claude-md'
-assert_not_contains "$PODMAN_LOG" 'CALL=run'
+# An unknown option or integration stops the launch before podman runs.
+new_case unknown-names
+run_capsule_fails --no-such-flag --shell --session unknown-names "$ROOT_DIR"
+assert_contains "$OUTPUT" 'Unknown option: --no-such-flag'
+run_capsule_fails --with superpowers,no-such-integration --shell --session unknown-names "$ROOT_DIR"
+assert_contains "$OUTPUT" 'Unknown integration: no-such-integration'
+assert_not_contains "$PODMAN_LOG" 'CALL='
 
 new_case linked-worktree
 repo_root="$CASE_DIR/repositories"
