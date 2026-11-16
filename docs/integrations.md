@@ -90,6 +90,16 @@ created. The startup banner shows which procedure is active.
 - In non-interactive `-p` runs the printed result can be the log reply rather than
   the answer, so leave `worklog` out of `--with` for those runs.
 
+## Go
+
+Every image has the Go toolchain, with gcc so that cgo and `go test -race` work. The
+`golangci-lint` tool adds [golangci-lint](https://golangci-lint.run), from the project's
+release binary, checked against the sums the release publishes:
+
+```sh
+export AGENT_CAPSULE_TOOLS=golangci-lint
+```
+
 ## Kubernetes and Talos
 
 The `kubernetes` tool installs `kubectl` and `helm`, and the `talos` tool installs

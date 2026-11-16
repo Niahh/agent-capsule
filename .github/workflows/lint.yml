@@ -83,6 +83,8 @@ jobs:
           docker run --rm agent-capsule:test kubectl version --client
           docker run --rm agent-capsule:test helm version
           docker run --rm agent-capsule:test talosctl version --client
+      - name: golangci-lint is installed
+        run: docker run --rm agent-capsule:test golangci-lint --version
       - name: gh is installed
         run: docker run --rm agent-capsule:test gh --version
       - name: glab is installed, with usage telemetry off
@@ -217,7 +219,7 @@ jobs:
         run: |
           # Otherwise a broken image would pass every absence check below.
           docker run --rm agent-capsule:default true
-          for tool in kubectl helm talosctl gh glab jq yq task sops age hurl; do
+          for tool in kubectl helm talosctl gh glab golangci-lint jq yq task sops age hurl; do
             if docker run --rm agent-capsule:default bash -c "command -v $tool"; then
               echo "$tool is present in the default image" >&2
               exit 1

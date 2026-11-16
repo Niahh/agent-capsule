@@ -105,6 +105,7 @@ the list rebuilds the image once.
 |---|---|---|
 | `gh` | the GitHub CLI | [GitHub](docs/integrations.md#github) |
 | `glab` | the GitLab CLI | [GitLab](docs/integrations.md#gitlab) |
+| `golangci-lint` | golangci-lint | [Go](docs/integrations.md#go) |
 | `hurl` | Hurl and hurlfmt | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
 | `jq` | jq | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
 | `kubernetes` | kubectl and helm | [Clusters](docs/integrations.md#kubernetes-and-talos) |
@@ -164,7 +165,7 @@ including image name, base tags, resource limits, paths, and volume options.
 - [Configuration](docs/configuration.md): persistent defaults, every environment variable, tool versions, state
   layout and pruning.
 - [Integrations](docs/integrations.md): Superpowers, explain-diff, anydoc, the Obsidian vault, the work
-  log, Kubernetes and Talos, Task, jq, yq, Hurl and sops, GitHub, GitLab, private CAs, your own skills and plugins.
+  log, Go, Kubernetes and Talos, Task, jq, yq, Hurl and sops, GitHub, GitLab, private CAs, your own skills and plugins.
 - [Agents](docs/agents.md): logins, API keys, and how Codex and opencode differ from Claude Code.
 - [Profiles](docs/profiles.md): a second login for the same agent, side by side.
 - [Shell completion](docs/shell-completion.md): bash and zsh setup.

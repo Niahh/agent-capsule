@@ -24,19 +24,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Every RUN after an ARG has that arg's value in its cache key, so each ARG sits just above the RUN that reads it.
 # A *_VERSION left empty, as the launcher passes it unless pinned, means latest.
 
-# Install golangci-lint from the official prebuilt binary (the project advises
-# against `go install`). Land it in /usr/local/bin, not $GOPATH/bin: /home/dev is
-# bind-mounted at runtime and would mask /home/dev/go/bin. When pinned, install.sh
-# comes from the same release tag so the installer matches what it installs.
-ARG GOLANGCI_LINT_VERSION=""
-RUN if [ -n "$GOLANGCI_LINT_VERSION" ]; then \
-      curl -sSfL "https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT_VERSION/install.sh" \
-        | sh -s -- -b /usr/local/bin "$GOLANGCI_LINT_VERSION"; \
-    else \
-      curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
-        | sh -s -- -b /usr/local/bin; \
-    fi
-
 # Extensions are in every image and stay inert until --with turns them on, so --with
 # never rebuilds. Files that become agent state stay under /opt because /home/dev is
 # bind-mounted from the host session home at runtime. Bundled skills live under
@@ -163,6 +150,15 @@ ARG HURL_VERSION=""
 RUN if [ "$TOOL_HURL" = 1 ]; then \
       install-release https://github.com/Orange-OpenSource/hurl/releases "$HURL_VERSION" \
         'hurl_{v}_{arch}.deb' 'hurl_{v}_{arch}.deb.sha256'; \
+    fi
+
+# The project's prebuilt binary, which it recommends over go install.
+ARG TOOL_GOLANGCI_LINT=0
+ARG GOLANGCI_LINT_VERSION=""
+RUN if [ "$TOOL_GOLANGCI_LINT" = 1 ]; then \
+      install-release https://github.com/golangci/golangci-lint/releases "$GOLANGCI_LINT_VERSION" \
+        'golangci-lint-{v}-linux-{arch}.tar.gz' 'golangci-lint-{v}-checksums.txt' \
+        'golangci-lint-{v}-linux-{arch}/golangci-lint'; \
     fi
 
 # One CLI, not three: a run uses exactly one agent and each package is large.
