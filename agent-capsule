@@ -155,11 +155,6 @@ MAX_IMAGE_AGE_DAYS="${AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS:-7}"
 # installed, so changing it rebuilds the image.
 AGENT="${AGENT_CAPSULE_AGENT:-claude}"
 
-# Empty pins mean latest, which --versions has to say out loud.
-selected_version() {
-  printf '%s' "${1:-latest}"
-}
-
 # Bundled integrations that --with can activate (none by default). The order is
 # canonical so status output does not depend on how the user spelled the list.
 KNOWN_EXTRAS=(anydoc ca explain-diff github gitlab superpowers vault worklog)
@@ -761,7 +756,7 @@ while [[ "${1:-}" == -* ]]; do
       echo "agent-capsule $VERSION"
       for row in "${PINS[@]}"; do
         read -r pin_tool pin_var _ <<<"$row"
-        echo "$pin_tool $(selected_version "${PIN[$pin_var]}") (AGENT_CAPSULE_$pin_var)"
+        echo "$pin_tool ${PIN[$pin_var]:-latest} (AGENT_CAPSULE_$pin_var)"
       done
       exit 0
       ;;
@@ -881,9 +876,6 @@ fi
 MAX_IMAGE_AGE_DAYS="$((10#$MAX_IMAGE_AGE_DAYS))"
 
 require_cmd podman
-require_cmd awk
-require_cmd tr
-require_cmd date
 
 if command -v sha256sum >/dev/null 2>&1; then
   SHA256_COMMAND=(sha256sum)
@@ -1141,7 +1133,6 @@ RESOLVED_DIR="$(cd -P "$PROJECT_DIR" 2>/dev/null && pwd)" || {
   exit 1
 }
 PROJECT_DIR="$RESOLVED_DIR"
-CONTAINER_PROJECT_DIR="$PROJECT_DIR"
 
 # Git records absolute paths for linked worktrees by default. Running at the
 # host-identical path keeps new worktree metadata valid outside the container.
@@ -1234,7 +1225,7 @@ if [[ "$AGENT" == "claude" ]]; then
   [[ -n "$GIT_MAIN_WORKTREE" ]] && PROJECT_MEMORY_KEY="$GIT_MAIN_WORKTREE"
   project_memory_hash_full="$(printf '%s' "$PROJECT_MEMORY_KEY" | sha256_stream)"
   PROJECT_MEMORY_HASH="${project_memory_hash_full:0:12}"
-  AGENT_MEMORY_SLUG="$(printf '%s' "$CONTAINER_PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
+  AGENT_MEMORY_SLUG="$(printf '%s' "$PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
   # The slug is one folder name, and a name over 255 bytes cannot be created.
   if [[ "$SHARED_MEMORY_ENABLED" == "1" && "${#AGENT_MEMORY_SLUG}" -gt 255 ]]; then
     echo ">> ProjMem : project path too long for a memory folder name; project memory disabled" >&2
@@ -1666,8 +1657,8 @@ done
 # Keep the working directory identical to its host path so Git worktree
 # metadata remains portable across the bind boundary. /workspace remains as a
 # compatibility alias for existing scripts and prompts.
-add_mount "$PROJECT_DIR" "$CONTAINER_PROJECT_DIR"
-if [[ "$CONTAINER_PROJECT_DIR" != "/workspace" ]]; then
+add_mount "$PROJECT_DIR" "$PROJECT_DIR"
+if [[ "$PROJECT_DIR" != "/workspace" ]]; then
   add_mount "$PROJECT_DIR" /workspace
 fi
 
@@ -2033,5 +2024,5 @@ exec podman run "${TTY_ARGS[@]}" --rm --init \
   -e TERM="${TERM:-xterm-256color}" \
   "${ENV_ARGS[@]}" \
   "${MOUNT_ARGS[@]}" \
-  -w "$CONTAINER_PROJECT_DIR" \
+  -w "$PROJECT_DIR" \
   "$IMAGE_ID" "${RUN_CMD[@]}" >&3 3>&-
