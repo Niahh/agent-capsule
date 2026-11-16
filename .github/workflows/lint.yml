@@ -73,7 +73,14 @@ jobs:
         run: |
           skills=/opt/agent-capsule/skills
           docker run --rm agent-capsule:test bash -c 'command -v anydoc'
-          docker run --rm agent-capsule:test test -f "$skills/anydoc/convert-documents-to-markdown/SKILL.md"
+          anydoc_skill="$skills/anydoc/convert-documents-to-markdown/SKILL.md"
+          docker run --rm agent-capsule:test test -f "$anydoc_skill"
+          # The skill must call the installed CLI, not an npx download.
+          docker run --rm agent-capsule:test grep -q '^anydoc ' "$anydoc_skill"
+          if docker run --rm agent-capsule:test grep -q npx "$anydoc_skill"; then
+            echo "the anydoc skill still calls npx" >&2
+            exit 1
+          fi
           docker run --rm agent-capsule:test bash -c 'test -d /opt/superpowers/source'
           docker run --rm agent-capsule:test test -f "$skills/explain-diff/explain-diff-html/SKILL.md"
           docker run --rm agent-capsule:test mcpvault --help

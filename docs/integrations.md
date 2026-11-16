@@ -18,9 +18,9 @@ HTML explanation to `/tmp`.
 The `anydoc` integration links the
 [document conversion skill](https://github.com/firecrawl/anydoc/tree/main/skills/convert-documents-to-markdown)
 of firecrawl's anydoc into the agent's skills dir, for every agent. It converts Word,
-PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The image
-also holds the `anydoc` CLI, but the skill calls `npx -y @firecrawl/anydoc`, which
-fetches its own copy on first use, so the skill needs the network.
+PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The skill
+runs the `anydoc` CLI that the image holds, so it works offline, and
+`AGENT_CAPSULE_ANYDOC_VERSION` pins it.
 
 ## Obsidian vault over MCP
 
