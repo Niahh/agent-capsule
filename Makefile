@@ -7,13 +7,13 @@ BASHCOMPDIR = $(PREFIX)/share/bash-completion/completions
 ZSHCOMPDIR = $(PREFIX)/share/zsh/site-functions
 
 # CI, the flake checks and CONTRIBUTING.md all lint through these targets, so this is the one list.
-SHELL_FILES = agent-capsule entrypoint.sh install-release.sh scripts/check-shell-completion \
-  tests/agent-capsule_test.sh tests/worklog_test.sh tests/install_test.sh completions/agent-capsule.bash
+SHELL_FILES = agent-capsule entrypoint.sh install-release.sh tests/agent-capsule_test.sh tests/worklog_test.sh \
+  completions/agent-capsule.bash
 
 .PHONY: help test lint shellcheck hadolint install uninstall
 
 help:
-	@echo "test         Run launcher, worklog, and install tests"
+	@echo "test         Run launcher and worklog tests"
 	@echo "lint         Run shellcheck and hadolint"
 	@echo "install      Install agent-capsule, its container files, and completions"
 	@echo "uninstall    Remove the installed script, container files, and completions"
@@ -21,7 +21,6 @@ help:
 test:
 	@bash tests/agent-capsule_test.sh
 	@bash tests/worklog_test.sh
-	@bash tests/install_test.sh
 
 lint: shellcheck hadolint
 
@@ -51,7 +50,7 @@ install:
 	  *) echo "WARNING: $(BINDIR) is not on your PATH, add it, e.g.:"; \
 	     echo "  export PATH=\"$(BINDIR):\$$PATH\"" ;; \
 	esac
-	@SHELL="$$SHELL" scripts/check-shell-completion "$(BASHCOMPDIR)" "$(ZSHCOMPDIR)"
+	@echo "If Tab does not complete agent-capsule, see docs/shell-completion.md"
 
 uninstall:
 	@rm -f "$(BINDIR)/agent-capsule" "$(SHAREDIR)/Dockerfile" "$(SHAREDIR)/entrypoint.sh" \

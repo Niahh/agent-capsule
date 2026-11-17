@@ -55,16 +55,9 @@ nix profile install github:Niahh/agent-capsule  # or with Nix
 
 To update, pull the repository and run `make install` again.
 
-Each agent gets its own image, tagged with the agent's name. It builds on first run
-and again when your tool list changes, never because of `--with`. Each rebuild also
-removes the untagged image it replaced. Podman keeps layers that images
-share, and cannot remove an image a running container still uses. So the guarantee is
-one tagged runnable image, not one object in container storage.
-
-It also performs a full rebuild once the last no-cache refresh is more than seven
-days old, to pick up new tool releases. See
-[Tool versions and upgrades](docs/configuration.md#tool-versions-and-upgrades). Use `--build` to rebuild
-from scratch at any time.
+Each agent's image builds on first run, when `AGENT_CAPSULE_TOOLS` changes, and every seven
+days to pick up new releases ([details](docs/configuration.md#tool-versions-and-upgrades)). Each
+rebuild removes the image it replaced unless a running container uses it. `--build` rebuilds at once.
 
 ## Quick start
 
@@ -128,37 +121,10 @@ Integrations are turned on per run with `--with`, or by default with
 | `gitlab` | lends glab the host's login, git over HTTPS; needs `glab` | all | [GitLab](docs/integrations.md#gitlab) |
 | `ca` | trusts the CAs in `AGENT_CAPSULE_CA_CERTS` | all | [Private CA](docs/integrations.md#private-ca) |
 
-## Flags at a glance
+## Flags
 
-- `--agent NAME`: use `claude`, `codex`, or `opencode`; `list` prints the choices.
-- `--session NAME`: use a named per-session home.
-- `--auth-login`: authenticate the selected agent in its isolated auth home.
-- `--shell`: start Bash instead of the agent.
-- `--offline`: disable container networking.
-- `--keep-id`: use the host UID and GID inside the container.
-- `--with NAME[,NAME]`: turn integrations on for this run; `list` prints them and `none` clears
-  the selection.
-- `-m, --mount SRC[:DEST][:ro]`: add a file or directory bind mount; repeat as needed.
-- `--vault[=PATH]`: add `vault` to this run's integrations, from `PATH` if given.
-- `--no-vault`: leave `vault` and `worklog` out of this run.
-- `--shared-memory-ro`: mount Claude project memory read-only.
-- `--no-shared-memory`: disable Claude project memory.
-- `--shared-rules PATH`: select the global rules file.
-- `--shared-rules-rw`: mount the global rules file read-write.
-- `--no-shared-rules`: disable the global rules file.
-- `--build`: pull the base image and rebuild without the layer cache.
-- `--prune-caches[=DAYS]`: list caches of sessions idle 30+ days, or `DAYS`.
-- `--prune-sessions[=DAYS]`: list whole sessions idle 30+ days, or `DAYS`.
-- `--yes`: remove what the prune flag lists.
-- `--version`: print the launcher version.
-- `--versions`: print each tool pin, or `latest` when unpinned, and the variable that sets it.
-- `-h, --help`: show the option summary.
-
-## Command help
-
-`agent-capsule --help` prints a short option summary. This README and the files in `docs/` are
-the detailed reference. Defaults can be overridden with `AGENT_CAPSULE_*` environment variables,
-including image name, base tags, resource limits, paths, and volume options.
+`agent-capsule --help` lists every flag. Defaults that persist are `AGENT_CAPSULE_*` variables:
+see [Configuration](docs/configuration.md).
 
 ## Documentation
 
