@@ -67,12 +67,7 @@ acquire_build_lock() {
   local stale_path=""
 
   while ! (set -o noclobber; printf '%s\n' "$$" > "$lock_path") 2>/dev/null; do
-    # No version creates a directory here, and one would never go away: say so
-    # instead of waiting on it forever.
-    if [[ -d "$lock_path" ]]; then
-      echo "Not a lock file: $lock_path. Remove it, then run again." >&2
-      return 1
-    elif [[ -f "$lock_path" ]]; then
+    if [[ -f "$lock_path" ]]; then
       lock_owner="$(<"$lock_path")"
       if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_owner" 2>/dev/null; then
         stale_path="$lock_path.stale.$$"
@@ -169,7 +164,7 @@ AUTH_ROOT_DIR="$STATE_DIR/auth-home"
 # per agent (AGENT_RULES_REL).
 SHARED_RULES="${AGENT_CAPSULE_SHARED_RULES:-$STATE_DIR/CLAUDE.md}"
 SHARED_RULES_ENABLED=1
-SHARED_RULES_READONLY=1
+SHARED_RULES_MODE=read-only
 
 # Worklog procedure override. The default is $STATE_DIR/log-work.md, used when it exists and never created.
 WORKLOG_PROCEDURE="${AGENT_CAPSULE_WORKLOG_PROCEDURE:-}"
@@ -177,7 +172,7 @@ WORKLOG_PROCEDURE="${AGENT_CAPSULE_WORKLOG_PROCEDURE:-}"
 # Claude project memory is keyed by project, not session, so parallel agents on one
 # repo pool what they learn. Read-write by default: agents must write to share it.
 SHARED_MEMORY_ENABLED=1
-SHARED_MEMORY_READONLY=0
+SHARED_MEMORY_MODE=read-write
 
 DEFAULT_MEMORY="${AGENT_CAPSULE_MEMORY:-8g}"
 DEFAULT_CPUS="${AGENT_CAPSULE_CPUS:-4}"
@@ -254,21 +249,6 @@ load_agent_profile() {
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
-sanitize_name() {
-  local raw="${1:-}"
-  local cleaned
-
-  cleaned="$(printf '%s' "$raw" | tr -cd 'a-zA-Z0-9_.-')"
-  printf '%s' "$cleaned"
-}
-
-require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || {
-    echo "$1 is not installed or not on PATH." >&2
-    exit 1
-  }
-}
-
 # EXTRAS is the canonical comma list of the integrations this run selected.
 has_extra() { # name
   [[ ",$EXTRAS," == *",$1,"* ]]
@@ -279,51 +259,27 @@ has_tool() { # name
   [[ ",$TOOLS," == *",$1,"* ]]
 }
 
-ensure_minimal_gitconfig() {
-  local target_home="$1"
-  local gitconfig="$target_home/.gitconfig"
-
-  if [[ -f "$gitconfig" ]]; then
-    return 0
-  fi
-
-  touch "$gitconfig"
-
-  if command -v git >/dev/null 2>&1; then
-    git config --file "$gitconfig" init.defaultBranch main
-
-    local git_name
-    local git_email
-
-    git_name="$(git config --global user.name 2>/dev/null || true)"
-    git_email="$(git config --global user.email 2>/dev/null || true)"
-
-    [[ -n "$git_name" ]] && git config --file "$gitconfig" user.name "$git_name"
-    [[ -n "$git_email" ]] && git config --file "$gitconfig" user.email "$git_email"
-  else
-    cat > "$gitconfig" <<'GITCONFIG'
-[init]
-	defaultBranch = main
-GITCONFIG
-  fi
-
-  # Do not let the last conditional's exit status leak out: with no global
-  # git email the trailing [[ -n "" ]] returns 1 and, under set -e, would
-  # abort the whole script on a fresh session home.
-  return 0
+# Whether the first word is one of the others.
+in_list() { # word item...
+  local word="$1" item
+  shift
+  for item; do
+    [[ "$item" != "$word" ]] || return 0
+  done
+  return 1
 }
 
-copy_path_if_present() {
-  local from_home="$1"
-  local to_home="$2"
-  local rel_path="$3"
+ensure_minimal_gitconfig() {
+  local gitconfig="$1/.gitconfig"
+  local key value
 
-  if [[ ! -e "$from_home/$rel_path" ]]; then
-    return 0
-  fi
-
-  mkdir -p "$to_home/$(dirname "$rel_path")"
-  cp -a "$from_home/$rel_path" "$to_home/$rel_path"
+  [[ ! -f "$gitconfig" ]] || return 0
+  printf '[init]\n\tdefaultBranch = main\n' > "$gitconfig"
+  # Without git on the host, or a global identity, the substitution fails and the key is skipped.
+  for key in user.name user.email; do
+    value="$(git config --global "$key" 2>/dev/null)" || continue
+    git config --file "$gitconfig" "$key" "$value"
+  done
 }
 
 session_has_agent_state() {
@@ -342,23 +298,14 @@ copy_agent_auth_from_auth_home() {
   local session_home="$2"
   local rel
 
-  [[ "$SHARE_AUTH" == "1" ]] || return 0
-  [[ "$session_home" != "$auth_home" ]] || return 0
-
-  # Agents with an empty copy list rely on the live credentials mount alone.
-  [[ "${#AGENT_AUTH_COPY_PATHS[@]}" -gt 0 ]] || return 0
-
-  if session_has_agent_state "$session_home"; then
-    return 0
-  fi
-
-  if ! session_has_agent_state "$auth_home"; then
-    echo ">> Auth    : no shared auth found yet. Run: agent-capsule --agent $AGENT --auth-login" >&2
-    return 0
-  fi
+  [[ "$SHARE_AUTH" == "1" && "$session_home" != "$auth_home" ]] || return 0
+  # A missing login is reported once, where the credentials are mounted. An agent with
+  # nothing to copy relies on that mount alone.
+  session_has_agent_state "$auth_home" || return 0
+  ! session_has_agent_state "$session_home" || return 0
 
   for rel in "${AGENT_AUTH_COPY_PATHS[@]}"; do
-    copy_path_if_present "$auth_home" "$session_home" "$rel"
+    [[ ! -e "$auth_home/$rel" ]] || cp -a "$auth_home/$rel" "$session_home/$rel"
   done
 
   # Don't leave the OAuth token sprawled across every session home: the live
@@ -393,40 +340,17 @@ ensure_session_agent_marker() {
   touch "$marker"
 }
 
-resolve_file_path() {
-  local path="$1"
-  local must_exist="${2:-0}"
-  local dir
-  local base
-
-  dir="$(dirname "$path")"
-  base="$(basename "$path")"
-
-  # A path that exists but is not a regular file (typically a directory) must
-  # never be mounted where a file is expected.
-  if [[ -e "$path" && ! -f "$path" ]]; then
-    echo "Not a regular file: $path" >&2
+# A file that must exist and be a regular file, as an absolute path: a directory must never be
+# mounted where a file is expected.
+resolve_file_path() { # path
+  if [[ ! -e "$1" ]]; then
+    echo "File not found: $1" >&2
+    exit 1
+  elif [[ ! -f "$1" ]]; then
+    echo "Not a regular file: $1" >&2
     exit 1
   fi
-
-  if [[ ! -e "$path" ]]; then
-    # A configured file that is missing is almost always a typo; only the built-in
-    # default is created.
-    if [[ "$must_exist" == "1" ]]; then
-      echo "File not found: $path" >&2
-      exit 1
-    fi
-    mkdir -p "$dir"
-    touch "$path"
-    chmod 600 "$path" 2>/dev/null || true
-  fi
-
-  dir="$(cd "$dir" 2>/dev/null && pwd)" || {
-    echo "Cannot resolve directory for file: $path" >&2
-    exit 1
-  }
-
-  printf '%s/%s' "$dir" "$base"
+  printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"
 }
 
 resolve_script_dir() {
@@ -593,7 +517,6 @@ AUTH_LOGIN=0
 KEEP_ID="${AGENT_CAPSULE_KEEPID:-0}"
 OFFLINE="${AGENT_CAPSULE_OFFLINE:-0}"
 SESSION_NAME="${AGENT_CAPSULE_SESSION:-}"
-SHARED_RULES_EXPLICIT=0
 SESSION_EXPLICIT=0
 # --vault, --vault=PATH and --no-vault add or remove vault once the list is read; the
 # last one wins.
@@ -667,7 +590,6 @@ while [[ "${1:-}" == -* ]]; do
         exit 1
       }
       SHARED_RULES="$2"
-      SHARED_RULES_EXPLICIT=1
       shift 2
       ;;
     --no-shared-rules)
@@ -675,7 +597,7 @@ while [[ "${1:-}" == -* ]]; do
       shift
       ;;
     --shared-rules-rw)
-      SHARED_RULES_READONLY=0
+      SHARED_RULES_MODE=read-write
       shift
       ;;
     --no-shared-memory)
@@ -683,7 +605,7 @@ while [[ "${1:-}" == -* ]]; do
       shift
       ;;
     --shared-memory-ro)
-      SHARED_MEMORY_READONLY=1
+      SHARED_MEMORY_MODE=read-only
       shift
       ;;
     --with)
@@ -851,21 +773,12 @@ fi
 for row in "${PINS[@]}"; do
   read -r _ pin_var pin_kind <<<"$row"
   pin="${PIN[$pin_var]}"
-  [[ -n "$pin" ]] || continue
-  case "$pin_kind" in
-    semver)
-      if [[ ! "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-        echo "Invalid pinned package version: $pin" >&2
-        exit 1
-      fi
-      ;;
-    tag)
-      if [[ ! "$pin" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-        echo "Invalid pinned tagged version: $pin" >&2
-        exit 1
-      fi
-      ;;
-  esac
+  pin_prefix=""
+  [[ "$pin_kind" == semver ]] || pin_prefix=v
+  if [[ -n "$pin" && ! "$pin" =~ ^${pin_prefix}[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Invalid AGENT_CAPSULE_$pin_var: $pin (use ${pin_prefix}X.Y.Z)" >&2
+    exit 1
+  fi
 done
 
 if [[ ! "$MAX_IMAGE_AGE_DAYS" =~ ^[0-9]{1,5}$ ]]; then
@@ -875,7 +788,10 @@ fi
 # Arithmetic would read a leading zero as octal.
 MAX_IMAGE_AGE_DAYS="$((10#$MAX_IMAGE_AGE_DAYS))"
 
-require_cmd podman
+command -v podman >/dev/null 2>&1 || {
+  echo "podman is not installed or not on PATH." >&2
+  exit 1
+}
 
 if command -v sha256sum >/dev/null 2>&1; then
   SHA256_COMMAND=(sha256sum)
@@ -909,13 +825,6 @@ prune_superseded_images() {
   if [[ "$removed" -gt 0 ]]; then
     echo ">> Pruned  : $removed superseded image(s)"
   fi
-}
-
-refresh_is_stale() { # refreshed-epoch
-  local refreshed="$1"
-
-  [[ "$MAX_IMAGE_AGE_DAYS" != "0" ]] || return 1
-  [[ "$(($(date +%s) - refreshed))" -gt "$((MAX_IMAGE_AGE_DAYS * 86400))" ]]
 }
 
 sha256_stream() {
@@ -964,7 +873,6 @@ host_time_zone() {
 # KNOWN_EXTRAS order so it is deduplicated and canonical: --with a,b and
 # --with b --with a --with a must produce the same runtime selection.
 EXTRAS=""
-SELECT_NONE=0
 REQUESTED_EXTRAS=()
 
 if [[ "${#EXTRAS_REQUESTED[@]}" -gt 0 ]]; then
@@ -973,32 +881,19 @@ if [[ "${#EXTRAS_REQUESTED[@]}" -gt 0 ]]; then
 fi
 
 for req in "${REQUESTED_EXTRAS[@]}"; do
-  case "$req" in
-    none)
-      SELECT_NONE=1
-      ;;
-    *)
-      known=0
-      for extra in "${KNOWN_EXTRAS[@]}"; do
-        [[ "$req" == "$extra" ]] && known=1 && break
-      done
-      for tool in "${KNOWN_TOOLS[@]}"; do
-        if [[ "$req" == "$tool" ]]; then
-          echo "$req is a tool: add it to AGENT_CAPSULE_TOOLS, not --with." >&2
-          exit 1
-        fi
-      done
-      [[ "$known" == "1" ]] || {
-        echo "Unknown integration: $req (known: ${KNOWN_EXTRAS[*]})" >&2
-        exit 1
-      }
-      ;;
-  esac
+  if in_list "$req" "${KNOWN_TOOLS[@]}"; then
+    echo "$req is a tool: add it to AGENT_CAPSULE_TOOLS, not --with." >&2
+    exit 1
+  fi
+  in_list "$req" none "${KNOWN_EXTRAS[@]}" || {
+    echo "Unknown integration: $req (known: ${KNOWN_EXTRAS[*]})" >&2
+    exit 1
+  }
 done
 
-# Combining `none` with real tools is contradictory; silently dropping the
-# tools would look like they were selected.
-if [[ "$SELECT_NONE" == "1" ]]; then
+# Combining `none` with real integrations is contradictory; silently dropping them
+# would look like they were selected.
+if in_list none "${REQUESTED_EXTRAS[@]}"; then
   for req in "${REQUESTED_EXTRAS[@]}"; do
     [[ "$req" == "none" ]] || {
       echo "--with none cannot be combined with other integrations (got: $req)" >&2
@@ -1026,11 +921,11 @@ esac
 # Authentication uses a dedicated home, without integrations, the vault or project memory.
 # A private CA stays, since the login may have to reach a server behind it.
 if [[ "$AUTH_LOGIN" == "1" ]]; then
-  auth_extras=()
-  for req in "${REQUESTED_EXTRAS[@]}"; do
-    [[ "$req" != ca ]] || auth_extras+=(ca)
-  done
-  REQUESTED_EXTRAS=("${auth_extras[@]}")
+  if in_list ca "${REQUESTED_EXTRAS[@]}"; then
+    REQUESTED_EXTRAS=(ca)
+  else
+    REQUESTED_EXTRAS=()
+  fi
   SHARED_MEMORY_ENABLED=0
 fi
 
@@ -1038,19 +933,16 @@ fi
 # unsupported agent: an explicit --with fails loudly, while an ambient default
 # is dropped so a persistent AGENT_CAPSULE_WITH does not block switching agents.
 for extra in "${KNOWN_EXTRAS[@]}"; do
-  for req in "${REQUESTED_EXTRAS[@]}"; do
-    [[ "$req" == "$extra" ]] || continue
-    # worklog is a Claude Code plugin, useless to the other agents.
-    if [[ "$extra" != "worklog" || "$AGENT" == "claude" ]]; then
-      EXTRAS="${EXTRAS:+$EXTRAS,}$extra"
-    elif [[ "$WITH_EXPLICIT" == "1" ]]; then
-      echo "Extra '$extra' is not available with --agent $AGENT." >&2
-      exit 1
-    else
-      echo ">> Extras  : dropping '$extra' (unsupported by agent $AGENT)" >&2
-    fi
-    break
-  done
+  in_list "$extra" "${REQUESTED_EXTRAS[@]}" || continue
+  # worklog is a Claude Code plugin, useless to the other agents.
+  if [[ "$extra" != "worklog" || "$AGENT" == "claude" ]]; then
+    EXTRAS="${EXTRAS:+$EXTRAS,}$extra"
+  elif [[ "$WITH_EXPLICIT" == "1" ]]; then
+    echo "Extra '$extra' is not available with --agent $AGENT." >&2
+    exit 1
+  else
+    echo ">> Extras  : dropping '$extra' (unsupported by agent $AGENT)" >&2
+  fi
 done
 
 # Dropped after 0.4. Two of them could turn a mount off, so a leftover one is named, not ignored.
@@ -1064,19 +956,15 @@ TOOLS=""
 REQUESTED_TOOLS=()
 read -r -a REQUESTED_TOOLS <<<"$(printf '%s' "${AGENT_CAPSULE_TOOLS:-}" | tr 'A-Z,' 'a-z ')"
 for req in "${REQUESTED_TOOLS[@]}"; do
-  known=0
-  for tool in "${KNOWN_TOOLS[@]}"; do
-    [[ "$req" == "$tool" ]] && known=1 && break
-  done
-  [[ "$known" == "1" ]] || {
+  in_list "$req" "${KNOWN_TOOLS[@]}" || {
     echo "Unknown tool in AGENT_CAPSULE_TOOLS: $req (known: ${KNOWN_TOOLS[*]})" >&2
     exit 1
   }
 done
 for tool in "${KNOWN_TOOLS[@]}"; do
-  for req in "${REQUESTED_TOOLS[@]}"; do
-    [[ "$req" == "$tool" ]] && TOOLS="${TOOLS:+$TOOLS,}$tool" && break
-  done
+  if in_list "$tool" "${REQUESTED_TOOLS[@]}"; then
+    TOOLS="${TOOLS:+$TOOLS,}$tool"
+  fi
 done
 
 # A forge integration lends its CLI the host login, so that CLI must be in the image.
@@ -1180,7 +1068,7 @@ fi
 
 project_hash_full="$(printf '%s' "$PROJECT_DIR" | sha256_stream)"
 PROJECT_HASH="${project_hash_full:0:12}"
-PROJECT_BASENAME="$(sanitize_name "$(basename "$PROJECT_DIR")")"
+PROJECT_BASENAME="$(basename "$PROJECT_DIR" | tr -cd 'a-zA-Z0-9_.-')"
 # A leading dot is rejected below, and a project directory may well be hidden.
 while [[ "$PROJECT_BASENAME" == .* ]]; do
   PROJECT_BASENAME="${PROJECT_BASENAME#.}"
@@ -1214,29 +1102,20 @@ else
   HOME_DIR="$STATE_DIR/homes/$SESSION_NAME"
 fi
 
-# Shared memory lives outside the per-session home. The default agent derives
-# its memory key from the main worktree, so linked worktrees of one repository
-# converge on the same host directory. The in-container path must follow the
-# agent's cwd instead: claude derives its projects slug from where it runs.
-PROJECT_MEMORY_KEY="$PROJECT_DIR"
-AGENT_MEMORY_REL=""
-CONTAINER_MEMORY_PATH=""
-if [[ "$AGENT" == "claude" ]]; then
-  [[ -n "$GIT_MAIN_WORKTREE" ]] && PROJECT_MEMORY_KEY="$GIT_MAIN_WORKTREE"
-  project_memory_hash_full="$(printf '%s' "$PROJECT_MEMORY_KEY" | sha256_stream)"
-  PROJECT_MEMORY_HASH="${project_memory_hash_full:0:12}"
-  AGENT_MEMORY_SLUG="$(printf '%s' "$PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
+# Shared memory lives outside the per-session home, keyed by the main worktree, so linked
+# worktrees of one repository converge on the same host directory. The in-container path
+# follows the agent's cwd instead: claude derives its projects slug from where it runs.
+if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
+  memory_hash="$(printf '%s' "${GIT_MAIN_WORKTREE:-$PROJECT_DIR}" | sha256_stream)"
+  PROJECT_MEMORY_DIR="$STATE_DIR/project-memory/${memory_hash:0:12}"
+  memory_slug="$(printf '%s' "$PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
+  AGENT_MEMORY_REL=".claude/projects/$memory_slug/memory"
   # The slug is one folder name, and a name over 255 bytes cannot be created.
-  if [[ "$SHARED_MEMORY_ENABLED" == "1" && "${#AGENT_MEMORY_SLUG}" -gt 255 ]]; then
+  if [[ "${#memory_slug}" -gt 255 ]]; then
     echo ">> ProjMem : project path too long for a memory folder name; project memory disabled" >&2
     SHARED_MEMORY_ENABLED=0
   fi
-  AGENT_MEMORY_REL=".claude/projects/$AGENT_MEMORY_SLUG/memory"
-  CONTAINER_MEMORY_PATH="/home/dev/$AGENT_MEMORY_REL"
-else
-  PROJECT_MEMORY_HASH="$PROJECT_HASH"
 fi
-PROJECT_MEMORY_DIR="$STATE_DIR/project-memory/$PROJECT_MEMORY_HASH"
 
 if has_extra vault; then
   if [[ -z "$VAULT_DIR" ]]; then
@@ -1249,6 +1128,12 @@ if has_extra vault; then
     echo "It must be an absolute path of [A-Za-z0-9_/.-] characters." >&2
     exit 1
   fi
+
+  RESOLVED_VAULT="$(cd -P "$VAULT_DIR" 2>/dev/null && pwd)" || {
+    echo "Vault not found: $VAULT_DIR" >&2
+    echo "Create it or set AGENT_CAPSULE_VAULT to your vault's path." >&2
+    exit 1
+  }
 fi
 
 CONTAINER_SUFFIX="${SESSION_NAME:0:48}"
@@ -1264,21 +1149,16 @@ if has_extra worklog; then
   if ! has_extra vault; then
     echo "--with worklog needs the vault: add vault to --with, or use --vault." >&2
     exit 1
-  else
-    # Logging a vault edit would trigger another log, so a project in the vault is left alone.
-    worklog_vault="$(cd -P "$VAULT_DIR" 2>/dev/null && pwd)" || worklog_vault=""
-    if [[ -n "$worklog_vault" && ( "$PROJECT_DIR" == "$worklog_vault" ||
-      "$PROJECT_DIR" == "${worklog_vault%/}"/* ) ]]; then
-      echo ">> Worklog : disabled for this run (the project is inside the vault)" >&2
-    else
-      WORKLOG_ENABLED=1
-    fi
   fi
-  if [[ "$WORKLOG_ENABLED" == "1" ]]; then
+  # Logging a vault edit would trigger another log, so a project in the vault is left alone.
+  if [[ "$PROJECT_DIR" == "$RESOLVED_VAULT" || "$PROJECT_DIR" == "${RESOLVED_VAULT%/}"/* ]]; then
+    echo ">> Worklog : disabled for this run (the project is inside the vault)" >&2
+  else
+    WORKLOG_ENABLED=1
     if [[ -n "$WORKLOG_PROCEDURE" ]]; then
-      WORKLOG_PROCEDURE_SRC="$(resolve_file_path "$WORKLOG_PROCEDURE" 1)"
+      WORKLOG_PROCEDURE_SRC="$(resolve_file_path "$WORKLOG_PROCEDURE")"
     elif [[ -e "$STATE_DIR/log-work.md" || -L "$STATE_DIR/log-work.md" ]]; then
-      WORKLOG_PROCEDURE_SRC="$(resolve_file_path "$STATE_DIR/log-work.md" 1)"
+      WORKLOG_PROCEDURE_SRC="$(resolve_file_path "$STATE_DIR/log-work.md")"
     fi
   fi
 fi
@@ -1304,10 +1184,10 @@ VOL_OPT="${VOL_OPT#:}"
 
 # The one place that knows how a -v argument is spelled.
 MOUNT_ARGS=()
-add_mount() { # src dest [ro]
+add_mount() { # src dest [read-only|read-write]
   local opts="$VOL_OPT"
 
-  [[ "${3:-}" == "ro" ]] && opts="${opts:+$opts,}ro"
+  [[ "${3:-}" != read-only ]] || opts="${opts:+$opts,}ro"
   MOUNT_ARGS+=(-v "$1:$2${opts:+:$opts}")
 }
 
@@ -1326,9 +1206,11 @@ copy_agent_auth_from_auth_home "$AUTH_HOME_DIR" "$HOME_DIR"
 # Prepare the rules mount's target parent inside the session home.
 if [[ "$SHARED_RULES_ENABLED" == "1" ]]; then
   mkdir -p "$HOME_DIR/$(dirname "$AGENT_RULES_REL")"
-  rules_must_exist="$SHARED_RULES_EXPLICIT"
-  [[ "$SHARED_RULES" == "$STATE_DIR/CLAUDE.md" ]] || rules_must_exist=1
-  RESOLVED_SHARED_RULES="$(resolve_file_path "$SHARED_RULES" "$rules_must_exist")"
+  # Only the default is created: a configured file that is missing is a typo.
+  if [[ "$SHARED_RULES" == "$STATE_DIR/CLAUDE.md" && ! -e "$SHARED_RULES" ]]; then
+    (umask 077 && touch "$SHARED_RULES")
+  fi
+  RESOLVED_SHARED_RULES="$(resolve_file_path "$SHARED_RULES")"
 fi
 
 # Prepare the shared memory dir and its in-container parent. Creating the parent
@@ -1398,17 +1280,20 @@ done
 # ----------------------------------------------------------------------------
 # Build image if needed
 # ----------------------------------------------------------------------------
-# The image holds the selected agent and the user's tools, so both belong in the
-# hash. --with is not in it: it never changes what is installed.
-PIN_VALUES=()
-PIN_BUILD_ARGS=()
+# The build args and the context decide what the image holds, so together they are its
+# hash. --with is not among them: it never changes what is installed.
+BUILD_ARGS=(--build-arg "NODE_TAG=$NODE_TAG" --build-arg "GO_TAG=$GO_TAG" --build-arg "AGENT=$AGENT")
 for row in "${PINS[@]}"; do
   read -r _ pin_var _ <<<"$row"
-  PIN_VALUES+=("${PIN[$pin_var]}")
-  PIN_BUILD_ARGS+=(--build-arg "$pin_var=${PIN[$pin_var]}")
+  BUILD_ARGS+=(--build-arg "$pin_var=${PIN[$pin_var]}")
 done
-HASH="$(printf '%s\n' \
-  "$NODE_TAG" "$GO_TAG" "$AGENT" "$TOOLS" "${PIN_VALUES[@]}" "${CONTEXT_HASHES[@]}" | sha256_stream)"
+for tool in "${KNOWN_TOOLS[@]}"; do
+  tool_arg="${tool^^}"
+  tool_selected=0
+  ! has_tool "$tool" || tool_selected=1
+  BUILD_ARGS+=(--build-arg "TOOL_${tool_arg//-/_}=$tool_selected")
+done
+HASH="$(printf '%s\n' "${BUILD_ARGS[@]}" "${CONTEXT_HASHES[@]}" | sha256_stream)"
 
 # Freshness is checked inside the lock only. An unlocked pre-check would let runs
 # that do not build skip the lock, at the cost of a second inspect on runs that do.
@@ -1436,7 +1321,7 @@ if [[ "$FORCE_BUILD" == "1" ]]; then
   REFRESH_REASON=forced
 elif [[ ! "$IMAGE_REFRESHED_AT" =~ ^[0-9]+$ ]]; then
   REFRESH_REASON=metadata
-elif refresh_is_stale "$IMAGE_REFRESHED_AT"; then
+elif ((MAX_IMAGE_AGE_DAYS > 0 && $(date +%s) - IMAGE_REFRESHED_AT > MAX_IMAGE_AGE_DAYS * 86400)); then
   REFRESH_REASON=stale
 fi
 
@@ -1451,16 +1336,6 @@ if [[ "$AUTH_LOGIN" == "1" && "$FORCE_BUILD" != "1" && "$IMAGE_AGENT" == "$AGENT
 fi
 
 if [[ "$NEEDS_BUILD" == "1" ]]; then
-  BUILD_SELECTION_ARGS=(--build-arg "AGENT=$AGENT")
-  for tool in "${KNOWN_TOOLS[@]}"; do
-    build_arg="TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')"
-    if has_tool "$tool"; then
-      BUILD_SELECTION_ARGS+=(--build-arg "$build_arg=1")
-    else
-      BUILD_SELECTION_ARGS+=(--build-arg "$build_arg=0")
-    fi
-  done
-
   build_note="$AGENT, tools: ${TOOLS:-none}"
   BUILD_REFRESH_ARGS=()
   REFRESHED_AT="$IMAGE_REFRESHED_AT"
@@ -1475,10 +1350,7 @@ if [[ "$NEEDS_BUILD" == "1" ]]; then
   echo ">> Building $IMAGE_REF ($build_note)..."
   podman build \
     "${BUILD_REFRESH_ARGS[@]}" \
-    --build-arg "NODE_TAG=$NODE_TAG" \
-    --build-arg "GO_TAG=$GO_TAG" \
-    "${PIN_BUILD_ARGS[@]}" \
-    "${BUILD_SELECTION_ARGS[@]}" \
+    "${BUILD_ARGS[@]}" \
     --label "io.agent-capsule.bundle=$HASH" \
     --label "io.agent-capsule.refreshed-at=$REFRESHED_AT" \
     --label "io.agent-capsule.agent=$AGENT" \
@@ -1608,33 +1480,25 @@ for spec in "${MOUNT_SPECS[@]}"; do
   rest="${spec#"$src"}"
   rest="${rest#:}"
 
-  ro=0
+  mode=read-write
   if [[ "$rest" == *:ro || "$rest" == "ro" ]]; then
-    ro=1
+    mode=read-only
     rest="${rest%ro}"
     rest="${rest%:}"
   fi
 
   dest="$rest"
 
-  if [[ -d "$src" ]]; then
-    resolved="$(cd -P "$src" 2>/dev/null && pwd)" || {
-      echo "Mount source not found: $src" >&2
-      exit 1
-    }
-  elif [[ -e "$src" ]]; then
-    src_dir="$(dirname "$src")"
-    src_base="$(basename "$src")"
-    resolved_dir="$(cd -P "$src_dir" 2>/dev/null && pwd)" || {
-      echo "Mount source not found: $src" >&2
-      exit 1
-    }
-    resolved="$resolved_dir/$src_base"
-  else
+  [[ -e "$src" ]] || {
     echo "Mount source not found: $src" >&2
     exit 1
+  }
+  # Absolute, since podman reads a relative source as a volume name.
+  if [[ -d "$src" ]]; then
+    src="$(cd -P "$src" && pwd)"
+  else
+    src="$(cd -P "$(dirname "$src")" && pwd)/${src##*/}"
   fi
-  src="$resolved"
 
   if [[ -z "$dest" ]]; then
     dest="/mnt/$(basename "$src")"
@@ -1645,13 +1509,8 @@ for spec in "${MOUNT_SPECS[@]}"; do
     exit 1
   fi
 
-  if [[ "$ro" == "1" ]]; then
-    add_mount "$src" "$dest" ro
-    echo ">> Mount   : $src  ->  $dest (read-only)"
-  else
-    add_mount "$src" "$dest"
-    echo ">> Mount   : $src  ->  $dest"
-  fi
+  add_mount "$src" "$dest" "$mode"
+  echo ">> Mount   : $src  ->  $dest ($mode)"
 done
 
 # Keep the working directory identical to its host path so Git worktree
@@ -1670,12 +1529,6 @@ fi
 # Obsidian vault mount (--vault)
 # ----------------------------------------------------------------------------
 if has_extra vault; then
-  RESOLVED_VAULT="$(cd -P "$VAULT_DIR" 2>/dev/null && pwd)" || {
-    echo "Vault not found: $VAULT_DIR" >&2
-    echo "Create it or set AGENT_CAPSULE_VAULT to your vault's path." >&2
-    exit 1
-  }
-
   add_mount "$RESOLVED_VAULT" "$VAULT_DEST"
 fi
 
@@ -1683,33 +1536,25 @@ fi
 # Shared global rules file mount
 # ----------------------------------------------------------------------------
 if [[ "$SHARED_RULES_ENABLED" == "1" ]]; then
-  if [[ "$SHARED_RULES_READONLY" == "1" ]]; then
-    add_mount "$RESOLVED_SHARED_RULES" "/home/dev/$AGENT_RULES_REL" ro
-  else
-    add_mount "$RESOLVED_SHARED_RULES" "/home/dev/$AGENT_RULES_REL"
-  fi
+  add_mount "$RESOLVED_SHARED_RULES" "/home/dev/$AGENT_RULES_REL" "$SHARED_RULES_MODE"
 fi
 
 if [[ -n "$WORKLOG_PROCEDURE_SRC" ]]; then
-  add_mount "$WORKLOG_PROCEDURE_SRC" /etc/agent-capsule/log-work.md ro
+  add_mount "$WORKLOG_PROCEDURE_SRC" /etc/agent-capsule/log-work.md read-only
 fi
 
 for name in "${USER_SKILLS[@]}"; do
-  add_mount "$STATE_DIR/skills/$name" "/home/dev/$AGENT_SKILLS_REL/$name" ro
+  add_mount "$STATE_DIR/skills/$name" "/home/dev/$AGENT_SKILLS_REL/$name" read-only
 done
 for name in "${USER_PLUGINS[@]}"; do
-  add_mount "$STATE_DIR/plugins/claude/$name" "/opt/agent-capsule/user-plugins/$name" ro
+  add_mount "$STATE_DIR/plugins/claude/$name" "/opt/agent-capsule/user-plugins/$name" read-only
 done
 
 # ----------------------------------------------------------------------------
 # Shared per-project memory mount
 # ----------------------------------------------------------------------------
 if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
-  if [[ "$SHARED_MEMORY_READONLY" == "1" ]]; then
-    add_mount "$PROJECT_MEMORY_DIR" "$CONTAINER_MEMORY_PATH" ro
-  else
-    add_mount "$PROJECT_MEMORY_DIR" "$CONTAINER_MEMORY_PATH"
-  fi
+  add_mount "$PROJECT_MEMORY_DIR" "/home/dev/$AGENT_MEMORY_REL" "$SHARED_MEMORY_MODE"
 fi
 
 # ----------------------------------------------------------------------------
@@ -1957,35 +1802,26 @@ echo ">> Tools   : ${TOOLS:-none}"
 echo ">> Image   : $IMAGE_REF"
 
 if [[ "$SHARED_RULES_ENABLED" == "1" ]]; then
-  md_mode="read-write"
-  [[ "$SHARED_RULES_READONLY" == "1" ]] && md_mode="read-only"
-  echo ">> Rules   : $RESOLVED_SHARED_RULES -> /home/dev/$AGENT_RULES_REL ($md_mode)"
+  echo ">> Rules   : $RESOLVED_SHARED_RULES -> /home/dev/$AGENT_RULES_REL ($SHARED_RULES_MODE)"
 else
   echo ">> Rules   : disabled"
 fi
 
 if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
-  mem_mode="read-write"
-  [[ "$SHARED_MEMORY_READONLY" == "1" ]] && mem_mode="read-only"
-  echo ">> ProjMem : $PROJECT_MEMORY_DIR -> $CONTAINER_MEMORY_PATH (shared per-project, $mem_mode)"
+  echo ">> ProjMem : $PROJECT_MEMORY_DIR -> /home/dev/$AGENT_MEMORY_REL (shared per-project, $SHARED_MEMORY_MODE)"
 elif [[ "$AGENT" != "claude" && "$AUTH_LOGIN" != "1" ]]; then
   echo ">> ProjMem : not supported by $AGENT"
 fi
 
 if has_extra vault; then
   echo ">> Vault   : $RESOLVED_VAULT -> $VAULT_DEST (read-write)"
-fi
-
-if has_extra vault; then
   echo ">> MCP     : mcpvault -> $VAULT_DEST (server 'obsidian')"
 fi
 
-if [[ "$WORKLOG_ENABLED" == "1" ]]; then
-  worklog_line=">> Worklog : built-in procedure"
-  if [[ -n "$WORKLOG_PROCEDURE_SRC" ]]; then
-    worklog_line=">> Worklog : $WORKLOG_PROCEDURE_SRC -> /etc/agent-capsule/log-work.md"
-  fi
-  echo "$worklog_line"
+if [[ -n "$WORKLOG_PROCEDURE_SRC" ]]; then
+  echo ">> Worklog : $WORKLOG_PROCEDURE_SRC -> /etc/agent-capsule/log-work.md"
+elif [[ "$WORKLOG_ENABLED" == "1" ]]; then
+  echo ">> Worklog : built-in procedure"
 fi
 
 if [[ "${#USER_SKILLS[@]}" -gt 0 ]]; then

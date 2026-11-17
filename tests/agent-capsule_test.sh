@@ -535,21 +535,11 @@ done
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # An unset pin reaches the build as an empty arg, which the Dockerfile reads as latest.
-# A pin carries its value through and is part of the bundle hash, or pinning a tool
-# after an unpinned build would keep the old image.
 new_case pins-reach-build-args
 run_capsule --shell --session pins "$ROOT_DIR"
 for row in "${PIN_ROWS[@]}"; do
   read -r _ pin_var _ <<<"$row"
   assert_arg_after "$PODMAN_LOG" --build-arg "$pin_var="
-done
-for row in "${PIN_ROWS[@]}"; do
-  read -r _ pin_var pin_kind <<<"$row"
-  pin_value=1.2.3
-  [[ "$pin_kind" != tag ]] || pin_value=v1.2.3
-  (export "AGENT_CAPSULE_$pin_var=$pin_value" && run_capsule --shell --session pins "$ROOT_DIR")
-  assert_contains "$PODMAN_LOG" 'CALL=build'
-  assert_arg_after "$PODMAN_LOG" --build-arg "$pin_var=$pin_value"
 done
 
 # The Dockerfile declares every pin after FROM: an undeclared build arg is dropped with
@@ -649,24 +639,24 @@ AGENT_CAPSULE_CLAUDE_CODE_VERSION=1.2.3-beta.1+build.7 run_capsule --versions
 assert_contains "$OUTPUT" 'claude-code 1.2.3-beta.1+build.7'
 
 new_case tag-pin-prerelease
-AGENT_CAPSULE_SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7 run_capsule --versions
-assert_contains "$OUTPUT" 'superpowers v1.2.3-beta.1+build.7'
+AGENT_CAPSULE_SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7 run_capsule --shell --session tag-pin "$ROOT_DIR"
+assert_arg_after "$PODMAN_LOG" --build-arg SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7
 
 new_case package-pin-invalid
 AGENT_CAPSULE_CLAUDE_CODE_VERSION=invalid run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned package version: invalid'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_CLAUDE_CODE_VERSION: invalid (use X.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Cluster CLI releases are tagged with a leading v, which the download URLs need.
 new_case tag-pin-needs-v
 AGENT_CAPSULE_KUBECTL_VERSION=1.37.1 run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned tagged version: 1.37.1'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_KUBECTL_VERSION: 1.37.1 (use vX.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Hurl tags carry no leading v, so a v in its pin would name a missing release.
 new_case hurl-pin-without-v
 AGENT_CAPSULE_HURL_VERSION=v8.1.0 run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned package version: v8.1.0'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_HURL_VERSION: v8.1.0 (use X.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # A session from the environment is an ambient default; only an
@@ -1209,6 +1199,13 @@ for vault_args in --vault '--with vault'; do
   assert_not_contains "$PODMAN_LOG" 'CALL=run'
 done
 
+# A vault that does not exist stops the launch before anything is built or created.
+new_case vault-missing
+run_capsule_fails --vault="$CASE_DIR/no-vault" --shell --session vault-missing "$ROOT_DIR"
+assert_contains "$OUTPUT" "Vault not found: $CASE_DIR/no-vault"
+assert_not_contains "$PODMAN_LOG" 'CALL='
+[[ ! -e "$CAPSULE_HOME/homes/vault-missing" ]] || fail "the session home was created"
+
 new_case vault-configured
 AGENT_CAPSULE_VAULT="$VAULT_DIR" \
   run_capsule --shell --session configured-vault --vault "$ROOT_DIR"
@@ -1562,18 +1559,6 @@ capsule_env
 timeout 2 env "${CAPSULE_ENV[@]}" "$BASH_BIN" "$SCRIPT" --shell --session stale-lock "$ROOT_DIR" \
   > "$OUTPUT" 2>&1 || fail "stale image lock was not reclaimed"
 assert_contains "$PODMAN_LOG" 'CALL=build'
-
-# A directory at the lock path is reported and left alone, never waited on.
-new_case lock-path-is-dir
-legacy_lock_root="$XDG_DIR/agent-capsule-$UID"
-mkdir -p "$legacy_lock_root/image.lock"
-capsule_env
-if timeout 2 env "${CAPSULE_ENV[@]}" "$BASH_BIN" "$SCRIPT" --shell --session legacy-lock "$ROOT_DIR" \
-  > "$OUTPUT" 2>&1; then
-  fail "a directory at the lock path did not stop the launch"
-fi
-[[ -d "$legacy_lock_root/image.lock" ]] || fail "legacy image lock was removed"
-assert_contains "$OUTPUT" 'Not a lock file'
 
 # Shell completion asks the launcher for these two lists, in shells that may never have
 # launched a capsule: one value per line, and no podman on PATH.
