@@ -2,7 +2,8 @@
 
 PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
-SHAREDIR = $(PREFIX)/share/agent-capsule
+# install and uninstall remove SHAREDIR whole, so a command line must not point it elsewhere.
+override SHAREDIR = $(PREFIX)/share/agent-capsule
 BASHCOMPDIR = $(PREFIX)/share/bash-completion/completions
 ZSHCOMPDIR = $(PREFIX)/share/zsh/site-functions
 
@@ -31,18 +32,18 @@ hadolint:
 	hadolint --config .hadolint.yaml Dockerfile
 
 install:
+	@rm -rf "$(SHAREDIR)"
 	@install -d "$(BINDIR)" "$(SHAREDIR)/plugins" "$(BASHCOMPDIR)" "$(ZSHCOMPDIR)"
 	@install -m 0755 agent-capsule "$(BINDIR)/agent-capsule"
 	@install -m 0644 Dockerfile "$(SHAREDIR)/Dockerfile"
 	@install -m 0755 entrypoint.sh "$(SHAREDIR)/entrypoint.sh"
 	@install -m 0755 install-release.sh "$(SHAREDIR)/install-release.sh"
-	@rm -rf "$(SHAREDIR)/plugins/worklog"
 	@cp -R plugins/worklog "$(SHAREDIR)/plugins/worklog"
 	@chmod -R u+w,go-w,a+rX "$(SHAREDIR)/plugins/worklog"
 	@install -m 0644 completions/agent-capsule.bash "$(BASHCOMPDIR)/agent-capsule"
 	@install -m 0644 completions/_agent-capsule "$(ZSHCOMPDIR)/_agent-capsule"
 	@echo "Installed $(BINDIR)/agent-capsule"
-	@echo "Installed $(SHAREDIR)/: Dockerfile, entrypoint.sh, install-release.sh, plugins/worklog/"
+	@echo "Installed $(SHAREDIR)/"
 	@echo "Installed $(BASHCOMPDIR)/agent-capsule"
 	@echo "Installed $(ZSHCOMPDIR)/_agent-capsule"
 	@case ":$$PATH:" in \
@@ -53,11 +54,8 @@ install:
 	@echo "If Tab does not complete agent-capsule, see docs/shell-completion.md"
 
 uninstall:
-	@rm -f "$(BINDIR)/agent-capsule" "$(SHAREDIR)/Dockerfile" "$(SHAREDIR)/entrypoint.sh" \
-	  "$(SHAREDIR)/install-release.sh"
-	@rm -rf "$(SHAREDIR)/plugins"
-	@rm -f "$(BASHCOMPDIR)/agent-capsule" "$(ZSHCOMPDIR)/_agent-capsule"
-	@rmdir "$(SHAREDIR)" 2>/dev/null || true
+	@rm -rf "$(SHAREDIR)"
+	@rm -f "$(BINDIR)/agent-capsule" "$(BASHCOMPDIR)/agent-capsule" "$(ZSHCOMPDIR)/_agent-capsule"
 	@echo "Removed $(BINDIR)/agent-capsule"
 	@echo "Removed $(SHAREDIR)/"
 	@echo "Removed $(BASHCOMPDIR)/agent-capsule"
