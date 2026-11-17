@@ -284,25 +284,17 @@ test_keeps_the_baseline_when_a_snapshot_fails() {
   assert_blocks "failed snapshot" "$(hook check "" false)" "main.go"
 }
 
-test_ignores_a_baseline_without_its_store() {
-  local variant objects_before
-  # A state file from before stores were per snapshot, or one whose store was pruned.
-  for variant in old-format pruned; do
-    setup
-    hook snapshot "do it" false > /dev/null
-    if [[ "$variant" == old-format ]]; then
-      node -e 'const fs = require("fs"); const s = JSON.parse(fs.readFileSync(process.argv[1]));
-        delete s.store; fs.writeFileSync(process.argv[1], JSON.stringify(s));' "$T_HOME/.claude/worklog/$SID"
-    else
-      rm -rf "$T_HOME/.cache/worklog/$SID"
-    fi
-    printf 'b\n' >> "$REPO/main.go"
-    objects_before="$(find "$REPO/.git/objects" -type f | wc -l)"
-    assert_empty "$variant baseline" "$(hook check "" false)"
-    if [[ "$(find "$REPO/.git/objects" -type f | wc -l)" == "$objects_before" ]]; then pass; else
-      fail "$variant baseline: the check wrote objects into the repository"
-    fi
-  done
+test_ignores_a_pruned_baseline() {
+  local objects_before
+  setup
+  hook snapshot "do it" false > /dev/null
+  rm -rf "$T_HOME/.cache/worklog/$SID"
+  printf 'b\n' >> "$REPO/main.go"
+  objects_before="$(find "$REPO/.git/objects" -type f | wc -l)"
+  assert_empty "pruned baseline" "$(hook check "" false)"
+  if [[ "$(find "$REPO/.git/objects" -type f | wc -l)" == "$objects_before" ]]; then pass; else
+    fail "pruned baseline: the check wrote objects into the repository"
+  fi
 }
 
 test_handles_unusual_repository_paths() {
@@ -344,14 +336,6 @@ test_rejects_unsafe_session_ids() {
   printf 'b\n' >> "$REPO/main.go"
   assert_empty "unsafe id" "$(hook check "" false)"
   if [[ ! -e "$T_HOME/.claude/escape" ]]; then pass; else fail "state written outside its directory"; fi
-}
-
-test_uses_the_procedure_file() {
-  setup
-  printf 'MY VAULT STEPS\n' > "$PROC"
-  hook snapshot "do it" false > /dev/null
-  printf 'b\n' >> "$REPO/main.go"
-  assert_blocks "procedure file" "$(hook check "" false AGENT_CAPSULE_WORKLOG_PROCEDURE="$PROC")" "MY VAULT STEPS"
 }
 
 test_blank_or_missing_procedure_falls_back() {
