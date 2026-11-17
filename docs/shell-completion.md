@@ -1,18 +1,11 @@
 # Shell completion
 
-Completion applies to the host shell where `agent-capsule` is invoked. It runs
-before the container starts.
-
 `make install` places both completion files under the selected prefix:
 
 ```
 $PREFIX/share/bash-completion/completions/agent-capsule
 $PREFIX/share/zsh/site-functions/_agent-capsule
 ```
-
-The installer checks the configured shell in `$SHELL`. It reports whether the
-installed completion is active and prints the relevant setup commands when it
-is not.
 
 ## Bash
 
@@ -47,17 +40,11 @@ exec zsh
 whence -w _agent-capsule
 ```
 
-Do not source `completions/agent-capsule.bash` from Zsh. If it was loaded in the
-current Zsh session, remove its functions before restarting:
-
-```sh
-unfunction _agent_capsule _agent_capsule_sessions \
-  _agent_capsule_extras _agent_capsule_comma_list 2>/dev/null
-```
+Do not source `completions/agent-capsule.bash` from Zsh; use the `fpath` setup above.
 
 Agents, integrations and sessions are completed from live data: the first two
 come from `agent-capsule --agent list` and `agent-capsule --with list`, the third
 from the session homes that exist. `--with` completes one element at a time after
 each comma and drops what you have already picked, and `worklog` disappears once
-`--agent codex` or `--agent opencode` is on the line.
+`--agent codex` or `--agent opencode` is on the line, or `AGENT_CAPSULE_AGENT` names one of them.
 

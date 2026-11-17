@@ -75,13 +75,13 @@ Shared state and mounts:
 ## Tool versions and upgrades
 
 Every bundled tool tracks its latest release by default, except the explain-diff
-skill, which is pinned to a gist revision. No version updates are required in
-agent-capsule itself.
+skill, which is pinned to a gist revision, and jq and age, which follow Debian and cannot
+be pinned. No version updates are required in agent-capsule itself.
 
 Because "latest" is only true as of a full refresh, the image records when it last
 pulled the base image and bypassed the layer cache. It repeats that refresh after
-seven days. Cached agent or integration changes preserve the earlier refresh time,
-so changing the selection cannot postpone an overdue update. Change the window or
+seven days. A cached rebuild, such as after a tool list or version pin change, keeps the
+earlier refresh time, so such a change cannot postpone an overdue update. Change the window or
 switch it off:
 
 ```sh
@@ -103,7 +103,7 @@ latest. `agent-capsule --versions` lists every pin with the variable that sets i
 prints `latest` for everything unpinned.
 
 Superpowers, golangci-lint, kubectl, Helm, talosctl, gh, glab, yq, Task, and sops use Git tags,
-including the leading `v`. jq and age are the base image's Debian packages and cannot be pinned.
+including the leading `v`.
 Hurl tags carry no `v`, so its pin is a plain version such as `8.1.0`.
 The default base tags are the floating `node:trixie-slim` and `golang:trixie` tags.
 Set `AGENT_CAPSULE_NODE_TAG` or `AGENT_CAPSULE_GO_TAG` to override them.

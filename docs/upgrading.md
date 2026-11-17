@@ -17,6 +17,8 @@
   `install-release.sh`. Copy it there if you installed by hand or set `AGENT_CAPSULE_DOCKERFILE`.
   `~/.agent-capsule/build/` is no longer used; delete it.
 - `agent-capsule --versions` ends each line with the variable that sets the pin.
+- `make install` no longer checks whether shell completion is active. If Tab does not complete
+  `agent-capsule`, follow [Shell completion](shell-completion.md).
 - golangci-lint is a tool now, so only images that list it have it. Add `golangci-lint` to
   `AGENT_CAPSULE_TOOLS` to keep it.
 

@@ -7,18 +7,6 @@
 # The launcher is always invoked through PATH: under Nix the installed script is
 # a wrapper, so reading the file directly would get the wrong thing.
 
-_agent_capsule_sessions() {
-  local homes="${AGENT_CAPSULE_HOME:-$HOME/.agent-capsule}/homes"
-  local home
-
-  [[ -d "$homes" ]] || return 0
-  for home in "$homes"/*/; do
-    home="${home%/}"
-    home="${home##*/}"
-    [[ "$home" == "*" ]] || printf '%s\n' "$home"
-  done
-}
-
 _agent_capsule_extras() {
   local selected_agent="$1"
   local extra
@@ -78,16 +66,13 @@ _agent_capsule() {
     COMPREPLY=()
   fi
 
-  # Everything after -- belongs to the agent, not to us.
-  for ((index = 1; index < cword; index++)); do
-    [[ "${words[index]}" == "--" ]] && return 0
-  done
-
-  # --with filters on the agent the launcher will run: --agent on the line, else AGENT_CAPSULE_AGENT.
+  # Everything after -- belongs to the agent, not to us. --with filters on the agent the
+  # launcher will run: --agent on the line, else AGENT_CAPSULE_AGENT.
   agent="${AGENT_CAPSULE_AGENT:-}"
   for ((index = 1; index < cword; index++)); do
     word="${words[index]}"
     case "$word" in
+      --) return 0 ;;
       --agent) agent="${words[index + 1]}" ;;
       --agent=*) agent="${word#--agent=}" ;;
     esac
@@ -107,7 +92,8 @@ _agent_capsule() {
       return 0
       ;;
     --session)
-      mapfile -t COMPREPLY < <(compgen -W "$(_agent_capsule_sessions)" -- "$cur")
+      mapfile -t COMPREPLY < <(builtin cd "${AGENT_CAPSULE_HOME:-$HOME/.agent-capsule}/homes" 2>/dev/null &&
+        compgen -d -- "$cur")
       return 0
       ;;
     --shared-rules | -m | --mount)
