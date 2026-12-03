@@ -1386,8 +1386,11 @@ claude_integrations() {
   done
   # A file in the session home, rewritten on every run since the vault destination can
   # change. Not --strict-mcp-config: a project's own .mcp.json must keep working.
+  # The capsule can write there too, so a link it left must be replaced, never followed onto
+  # the host. noclobber refuses one planted again between rm and cat by a running capsule.
   if has_extra vault; then
-    cat > "$HOME_DIR/.mcp-servers.json" <<MCPCONFIG
+    rm -f "$HOME_DIR/.mcp-servers.json"
+    (set -C && cat > "$HOME_DIR/.mcp-servers.json") <<MCPCONFIG
 {
   "mcpServers": {
     "obsidian": {
