@@ -350,7 +350,7 @@ resolve_file_path() { # path
     echo "Not a regular file: $1" >&2
     exit 1
   fi
-  printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"
+  printf '%s/%s' "$(cd -- "$(dirname -- "$1")" && pwd)" "$(basename -- "$1")"
 }
 
 resolve_script_dir() {
