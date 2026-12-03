@@ -3,8 +3,8 @@
 ## Superpowers
 
 The `superpowers` integration activates the [Superpowers](https://github.com/obra/superpowers)
-checkout through each agent's plugin mechanism. It is cloned into the image when
-selected, so it needs no network access to load afterwards.
+checkout through each agent's plugin mechanism. Every image holds a clone, so it loads without
+network access.
 
 ## explain-diff
 
@@ -103,8 +103,8 @@ export AGENT_CAPSULE_TOOLS=golangci-lint
 ## Kubernetes and Talos
 
 The `kubernetes` tool installs `kubectl` and `helm`, and the `talos` tool installs
-`talosctl`. List them in `AGENT_CAPSULE_TOOLS`; the next launch rebuilds the image once.
-Both work with every agent. Their configuration stays on the host until you mount it:
+`talosctl`. List them in `AGENT_CAPSULE_TOOLS`. Their configuration stays on the host until you
+mount it:
 
 ```sh
 export AGENT_CAPSULE_TOOLS=kubernetes,talos
@@ -124,8 +124,7 @@ inside the image.
 The `task` tool installs [Task](https://taskfile.dev), `jq` installs jq, `yq` installs
 [mikefarah's yq](https://github.com/mikefarah/yq), `hurl` installs [Hurl](https://hurl.dev) with
 hurlfmt, and `sops` installs [sops](https://github.com/getsops/sops) with
-[age](https://github.com/FiloSottile/age).
-List them in `AGENT_CAPSULE_TOOLS`; the next launch rebuilds the image once.
+[age](https://github.com/FiloSottile/age). List them in `AGENT_CAPSULE_TOOLS`.
 
 sops finds no age key in the capsule until you mount one where it
 [looks for it](https://getsops.io/docs/usage/identities/age/):
@@ -255,6 +254,6 @@ git clone https://example.com/my-plugin.git ~/.agent-capsule/plugins/claude/my-p
 - Names may contain letters, digits, dots, underscores and hyphens, and may not begin
   with a dot. Other folders are skipped with a notice.
 - A skill named like a bundled one stops the launch: rename yours.
-- `--auth-login` gets neither. The startup banner lists what was found, and in `--shell`
-  mode it shows the `--plugin-dir` flags to start claude with.
+- `--auth-login` gets neither. The startup banner lists what was found. In `--shell` mode, it
+  prints the command that starts the agent with them, as it does for every integration.
 - Each [profile](profiles.md) has its own folders. To share them, symlink them.

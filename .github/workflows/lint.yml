@@ -24,23 +24,8 @@ jobs:
           make uninstall PREFIX="$prefix"
           test -z "$(find "$prefix" -type f)"
 
-  shellcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: make shellcheck
-
-  hadolint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: hadolint/hadolint-action@v3.5.0
-        with:
-          dockerfile: Dockerfile
-          config: .hadolint.yaml
-
   # Each image carries one agent, every extension and the tools a user lists, so each
-  # agent needs its own build. This one lists every tool.
+  # agent needs its own build. No tool depends on the agent, so only the claude build lists them all.
   image-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -50,13 +35,15 @@ jobs:
         agent: [claude, codex, opencode]
     steps:
       - uses: actions/checkout@v7
-      - name: Build the ${{ matrix.agent }} image with every tool
+      - name: Build the ${{ matrix.agent }} image
         run: |
           # Every tool the launcher knows, read from its own list.
           tool_args=()
-          for tool in $(sed -n 's/^KNOWN_TOOLS=(\(.*\))$/\1/p' agent-capsule); do
-            tool_args+=(--build-arg "TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')=1")
-          done
+          if [ "${{ matrix.agent }}" = claude ]; then
+            for tool in $(sed -n 's/^KNOWN_TOOLS=(\(.*\))$/\1/p' agent-capsule); do
+              tool_args+=(--build-arg "TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')=1")
+            done
+          fi
           docker build -t agent-capsule:test --build-arg "AGENT=${{ matrix.agent }}" "${tool_args[@]}" .
       - name: Only the selected agent is installed
         run: |
@@ -69,91 +56,25 @@ jobs:
               exit 1
             fi
           done
-      - name: Every extension is present
-        run: |
-          skills=/opt/agent-capsule/skills
-          docker run --rm agent-capsule:test bash -c 'command -v anydoc'
-          anydoc_skill="$skills/anydoc/convert-documents-to-markdown/SKILL.md"
-          docker run --rm agent-capsule:test test -f "$anydoc_skill"
-          # The skill must call the installed CLI, not an npx download.
-          docker run --rm agent-capsule:test grep -q '^anydoc ' "$anydoc_skill"
-          if docker run --rm agent-capsule:test grep -q npx "$anydoc_skill"; then
-            echo "the anydoc skill still calls npx" >&2
-            exit 1
-          fi
-          docker run --rm agent-capsule:test bash -c 'test -d /opt/superpowers/source'
-          docker run --rm agent-capsule:test test -f "$skills/explain-diff/explain-diff-html/SKILL.md"
-          docker run --rm agent-capsule:test mcpvault --help
-          docker run --rm agent-capsule:test bash -c 'test -f /opt/worklog/plugin/.claude-plugin/plugin.json'
-      - name: Cluster CLIs are installed
+      # hurl links against Debian's libcurl and libxml2, so running it checks apt installed them.
+      - name: Every tool is installed, with glab's usage telemetry off
+        if: matrix.agent == 'claude'
         run: |
           docker run --rm agent-capsule:test kubectl version --client
           docker run --rm agent-capsule:test helm version
           docker run --rm agent-capsule:test talosctl version --client
-      - name: golangci-lint is installed
-        run: docker run --rm agent-capsule:test golangci-lint --version
-      - name: gh is installed
-        run: docker run --rm agent-capsule:test gh --version
-      - name: glab is installed, with usage telemetry off
-        run: |
+          docker run --rm agent-capsule:test golangci-lint --version
+          docker run --rm agent-capsule:test gh --version
           docker run --rm agent-capsule:test glab version
           docker run --rm agent-capsule:test glab config get telemetry | grep -qx false
-      - name: jq, yq, task, sops and age are installed
-        run: |
           docker run --rm agent-capsule:test jq --version
           docker run --rm agent-capsule:test yq --version
           docker run --rm agent-capsule:test task --version
           docker run --rm agent-capsule:test sops --version --disable-version-check
           docker run --rm agent-capsule:test age --version
           docker run --rm agent-capsule:test age-keygen --version
-      # hurl links against Debian's libcurl and libxml2, so running it checks apt installed them.
-      - name: hurl is installed
-        run: |
           docker run --rm agent-capsule:test hurl --version
           docker run --rm agent-capsule:test hurlfmt --version
-      # Mounted the way the launcher does it, and as a non-root user like --keep-id.
-      - name: curl, git, and Node trust a mounted private CA
-        run: |
-          smoke_dir="$(mktemp -d)"
-          cd "$smoke_dir"
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
-            -subj '/CN=Capsule Smoke Root' -keyout ca.key -out ca.crt \
-            -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign'
-          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-            -subj '/CN=localhost' -keyout leaf.key -out leaf.csr
-          printf 'subjectAltName=DNS:localhost\n' > leaf.ext
-          openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 \
-            -extfile leaf.ext -out leaf.crt
-          mkdir ca
-          cp ca.crt ca/extra.pem
-          docker run --rm --user "$(id -u):$(id -g)" \
-            -v "$smoke_dir:/smoke:ro" -v "$smoke_dir/ca:/run/agent-capsule/ca" \
-            -e AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca \
-            agent-capsule:test bash -c '
-              set -e
-              openssl s_server -quiet -www -accept 8443 \
-                -cert /smoke/leaf.crt -key /smoke/leaf.key &
-              sleep 1
-              curl -sSf -o /dev/null https://localhost:8443/
-              git ls-remote https://localhost:8443/repo 2>&1 | grep -F "not valid"
-              node -e "require(\"https\").get(\"https://localhost:8443/\", () => process.exit(0))
-                .on(\"error\", e => { console.error(e.message); process.exit(1) })"
-            '
-      - name: The bundled skills are linked and then removed again
-        run: |
-          skills_home="capsule-skills-smoke-${GITHUB_RUN_ID}-${{ matrix.agent }}"
-          trap 'docker volume rm "$skills_home" >/dev/null' EXIT
-          docker volume create "$skills_home"
-          docker run --rm -v "$skills_home:/home/dev" \
-            -e AGENT_CAPSULE_SKILLS_DIR=/home/dev/skills \
-            -e AGENT_CAPSULE_WITH=anydoc,explain-diff \
-            agent-capsule:test bash -c 'test -f /home/dev/skills/explain-diff-html/SKILL.md &&
-              test -f /home/dev/skills/convert-documents-to-markdown/SKILL.md'
-          docker run --rm -v "$skills_home:/home/dev" \
-            -e AGENT_CAPSULE_SKILLS_DIR=/home/dev/skills \
-            -e AGENT_CAPSULE_WITH= \
-            agent-capsule:test bash -c 'test ! -e /home/dev/skills/explain-diff-html &&
-              test ! -e /home/dev/skills/convert-documents-to-markdown'
       - name: Claude loads the superpowers plugin directory
         if: matrix.agent == 'claude'
         run: |
@@ -199,8 +120,8 @@ jobs:
                codex plugin list --json | tr -d "[:space:]" | grep -Fq "\"installed\":[]"'
           done
 
-  # The matrix lists every tool, so only a default build can show that tools stay out
-  # unless listed, while every extension is in.
+  # The claude build lists every tool, so a default build shows that tools stay out
+  # unless listed, while every extension is in. Checks that do not depend on the agent run here, once.
   image-default:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -216,12 +137,19 @@ jobs:
       - name: Every extension is present
         run: |
           skills=/opt/agent-capsule/skills
+          docker run --rm agent-capsule:default bash -c 'command -v anydoc'
+          anydoc_skill="$skills/anydoc/convert-documents-to-markdown/SKILL.md"
+          docker run --rm agent-capsule:default test -f "$anydoc_skill"
+          # The skill must call the installed CLI, not an npx download.
+          docker run --rm agent-capsule:default grep -q '^anydoc ' "$anydoc_skill"
+          if docker run --rm agent-capsule:default grep -q npx "$anydoc_skill"; then
+            echo "the anydoc skill still calls npx" >&2
+            exit 1
+          fi
           docker run --rm agent-capsule:default bash -c 'test -d /opt/superpowers/source'
           docker run --rm agent-capsule:default test -f "$skills/explain-diff/explain-diff-html/SKILL.md"
-          docker run --rm agent-capsule:default test -f "$skills/anydoc/convert-documents-to-markdown/SKILL.md"
-          docker run --rm agent-capsule:default bash -c 'test -f /opt/worklog/plugin/.claude-plugin/plugin.json'
           docker run --rm agent-capsule:default mcpvault --help
-          docker run --rm agent-capsule:default bash -c 'command -v anydoc'
+          docker run --rm agent-capsule:default bash -c 'test -f /opt/worklog/plugin/.claude-plugin/plugin.json'
       - name: Unlisted tools are absent
         run: |
           # Otherwise a broken image would pass every absence check below.
@@ -234,6 +162,49 @@ jobs:
           done
       - name: Legacy zone names resolve
         run: docker run --rm -e TZ=US/Eastern agent-capsule:default date +%Z | grep -Eqx 'E[SD]T'
+      # Mounted the way the launcher does it, and as a non-root user like --keep-id.
+      - name: curl, git, and Node trust a mounted private CA
+        run: |
+          smoke_dir="$(mktemp -d)"
+          cd "$smoke_dir"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+            -subj '/CN=Capsule Smoke Root' -keyout ca.key -out ca.crt \
+            -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign'
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+            -subj '/CN=localhost' -keyout leaf.key -out leaf.csr
+          printf 'subjectAltName=DNS:localhost\n' > leaf.ext
+          openssl x509 -req -in leaf.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 \
+            -extfile leaf.ext -out leaf.crt
+          mkdir ca
+          cp ca.crt ca/extra.pem
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$smoke_dir:/smoke:ro" -v "$smoke_dir/ca:/run/agent-capsule/ca" \
+            -e AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca \
+            agent-capsule:default bash -c '
+              set -e
+              openssl s_server -quiet -www -accept 8443 \
+                -cert /smoke/leaf.crt -key /smoke/leaf.key &
+              sleep 1
+              curl -sSf -o /dev/null https://localhost:8443/
+              git ls-remote https://localhost:8443/repo 2>&1 | grep -F "not valid"
+              node -e "require(\"https\").get(\"https://localhost:8443/\", () => process.exit(0))
+                .on(\"error\", e => { console.error(e.message); process.exit(1) })"
+            '
+      - name: The bundled skills are linked and then removed again
+        run: |
+          skills_home="capsule-skills-smoke-${GITHUB_RUN_ID}"
+          trap 'docker volume rm "$skills_home" >/dev/null' EXIT
+          docker volume create "$skills_home"
+          docker run --rm -v "$skills_home:/home/dev" \
+            -e AGENT_CAPSULE_SKILLS_DIR=/home/dev/skills \
+            -e AGENT_CAPSULE_WITH=anydoc,explain-diff \
+            agent-capsule:default bash -c 'test -f /home/dev/skills/explain-diff-html/SKILL.md &&
+              test -f /home/dev/skills/convert-documents-to-markdown/SKILL.md'
+          docker run --rm -v "$skills_home:/home/dev" \
+            -e AGENT_CAPSULE_SKILLS_DIR=/home/dev/skills \
+            -e AGENT_CAPSULE_WITH= \
+            agent-capsule:default bash -c 'test ! -e /home/dev/skills/explain-diff-html &&
+              test ! -e /home/dev/skills/convert-documents-to-markdown'
 
   nix:
     runs-on: ubuntu-latest

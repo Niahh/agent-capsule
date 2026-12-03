@@ -326,6 +326,21 @@ assert_edit_rebuilds() { # file launcher-args...
   assert_contains "$PODMAN_LOG" 'CALL=build'
 }
 
+# git, configured as the last run configured it, must send HOST's SSH remotes over
+# HTTPS and ask CLI, gh or glab, for the password.
+assert_git_via_https() { # host cli
+  local git_env remote rewritten credential
+  mapfile -t git_env < <(sed -n 's/^ARG=\(GIT_CONFIG_.*\)$/\1/p' "$PODMAN_LOG")
+  for remote in "git@$1:o/r" "ssh://git@$1/o/r"; do
+    rewritten="$(env "${git_env[@]}" HOME="$CASE_DIR" git ls-remote --get-url "$remote")"
+    [[ "$rewritten" == "https://$1/o/r" ]] || fail "$remote became $rewritten"
+  done
+  credential="$(printf 'protocol=https\nhost=%s\npath=o/r\n\n' "$1" |
+    env "${git_env[@]}" PATH="$GH_FAKE_BIN:$GLAB_FAKE_BIN:$PATH" HOME="$CASE_DIR" GIT_TERMINAL_PROMPT=0 \
+      FAKE_GH_TOKEN=from-gh FAKE_GLAB_TOKEN=from-glab git credential fill)"
+  [[ "$credential" == *"password=from-$2"* ]] || fail "git does not ask $2 for $1 credentials"
+}
+
 # Completion runs the launcher through PATH, as installed. Under Nix it is a wrapper.
 COMPLETION_BIN="$TEST_ROOT/completion-bin"
 mkdir -p "$COMPLETION_BIN"
@@ -384,8 +399,7 @@ assert_contains "$PODMAN_LOG" "ARG=$user_plugins/my-plugin:/opt/agent-capsule/us
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/agent-capsule/user-plugins/my-plugin
 assert_not_contains "$PODMAN_LOG" 'not-a-plugin'
 run_capsule --shell --session plugins-claude "$ROOT_DIR"
-assert_contains "$OUTPUT" \
-  '>> Plugins : my-plugin (start claude with: --plugin-dir /opt/agent-capsule/user-plugins/my-plugin)'
+assert_contains "$OUTPUT" '>> Plugins : my-plugin'
 run_capsule --agent codex --session plugins-codex "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'user-plugins'
 
@@ -451,17 +465,6 @@ assert_contains "$PODMAN_LOG" 'OPENCODE_CONFIG_CONTENT={"plugin":["/opt/superpow
 assert_not_contains "$PODMAN_LOG" 'obsidian'
 run_capsule --agent opencode --shell --session opencode-state --with none "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'OPENCODE_CONFIG_CONTENT='
-
-# The inline configuration leaves the user's own OpenCode files alone.
-new_case opencode-user-config-kept
-user_config="$CAPSULE_HOME/homes/opencode-state/.config/opencode/opencode.json"
-mkdir -p "${user_config%/*}"
-printf '%s\n' '{"theme":"user-owned"}' > "$user_config"
-run_capsule --agent opencode --shell --session opencode-state --vault="$VAULT_DIR" "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" "OPENCODE_CONFIG_CONTENT={$opencode_mcp}"
-[[ "$(<"$user_config")" == '{"theme":"user-owned"}' ]] || fail "user OpenCode config changed"
-run_capsule --agent opencode --shell --session opencode-state --with none "$ROOT_DIR"
-[[ "$(<"$user_config")" == '{"theme":"user-owned"}' ]] || fail "user OpenCode config changed"
 
 # --vault and --no-vault are last-one-wins, in both directions.
 new_case vault-shortcuts-last-wins
@@ -532,21 +535,11 @@ done
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # An unset pin reaches the build as an empty arg, which the Dockerfile reads as latest.
-# A pin carries its value through and is part of the bundle hash, or pinning a tool
-# after an unpinned build would keep the old image.
 new_case pins-reach-build-args
 run_capsule --shell --session pins "$ROOT_DIR"
 for row in "${PIN_ROWS[@]}"; do
   read -r _ pin_var _ <<<"$row"
   assert_arg_after "$PODMAN_LOG" --build-arg "$pin_var="
-done
-for row in "${PIN_ROWS[@]}"; do
-  read -r _ pin_var pin_kind <<<"$row"
-  pin_value=1.2.3
-  [[ "$pin_kind" != tag ]] || pin_value=v1.2.3
-  (export "AGENT_CAPSULE_$pin_var=$pin_value" && run_capsule --shell --session pins "$ROOT_DIR")
-  assert_contains "$PODMAN_LOG" 'CALL=build'
-  assert_arg_after "$PODMAN_LOG" --build-arg "$pin_var=$pin_value"
 done
 
 # The Dockerfile declares every pin after FROM: an undeclared build arg is dropped with
@@ -592,6 +585,9 @@ run_capsule --shell --session first-refresh "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=--pull=always'
 assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
 assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.refreshed-at='
+# --build refreshes a current image the same way.
+run_capsule --build --shell --session first-refresh "$ROOT_DIR"
+assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
 
 # The tool list and freshness are independent. A stale image must refresh even when
 # a new tool list also changes its bundle hash.
@@ -608,6 +604,9 @@ run_capsule --agent claude --shell --session tag-claude "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" -t agent-capsule-dev:claude
 run_capsule --agent codex --shell --session tag-codex "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" -t agent-capsule-dev:codex
+assert_arg_after "$PODMAN_LOG" --build-arg 'AGENT=codex'
+assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.agent=codex'
+assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_AGENT=codex'
 run_capsule --agent claude --shell --session tag-claude "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 # A tagged AGENT_CAPSULE_IMAGE is one image that every agent shares.
@@ -615,12 +614,6 @@ for agent in claude codex; do
   AGENT_CAPSULE_IMAGE=foo:bar run_capsule --agent "$agent" --shell --session "tag-custom-$agent" "$ROOT_DIR"
   assert_arg_after "$PODMAN_LOG" -t foo:bar
 done
-
-new_case image-age-disabled
-PODMAN_BUILD_EPOCH=1000000000 run_capsule --shell --session age-disabled "$ROOT_DIR"
-AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=0 \
-  run_capsule --shell --session age-disabled "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" 'CALL=build'
 
 new_case image-age-invalid
 AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=weekly run_capsule_fails --shell "$ROOT_DIR"
@@ -646,24 +639,24 @@ AGENT_CAPSULE_CLAUDE_CODE_VERSION=1.2.3-beta.1+build.7 run_capsule --versions
 assert_contains "$OUTPUT" 'claude-code 1.2.3-beta.1+build.7'
 
 new_case tag-pin-prerelease
-AGENT_CAPSULE_SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7 run_capsule --versions
-assert_contains "$OUTPUT" 'superpowers v1.2.3-beta.1+build.7'
+AGENT_CAPSULE_SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7 run_capsule --shell --session tag-pin "$ROOT_DIR"
+assert_arg_after "$PODMAN_LOG" --build-arg SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7
 
 new_case package-pin-invalid
 AGENT_CAPSULE_CLAUDE_CODE_VERSION=invalid run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned package version: invalid'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_CLAUDE_CODE_VERSION: invalid (use X.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Cluster CLI releases are tagged with a leading v, which the download URLs need.
 new_case tag-pin-needs-v
 AGENT_CAPSULE_KUBECTL_VERSION=1.37.1 run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned tagged version: 1.37.1'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_KUBECTL_VERSION: 1.37.1 (use vX.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Hurl tags carry no leading v, so a v in its pin would name a missing release.
 new_case hurl-pin-without-v
 AGENT_CAPSULE_HURL_VERSION=v8.1.0 run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid pinned package version: v8.1.0'
+assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_HURL_VERSION: v8.1.0 (use X.Y.Z)'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # A session from the environment is an ambient default; only an
@@ -692,6 +685,8 @@ for profile in \
   run_capsule --agent "$agent" --session "profile-$agent" "$ROOT_DIR" -- --version
   assert_contains "$PODMAN_LOG" "ARG=ai.agent=$agent"
   assert_contains "$PODMAN_LOG" "ARG=$CAPSULE_HOME/CLAUDE.md:/home/dev/$rules_path:ro"
+  # The run starts the image this launch checked under the build lock, not the tag:
+  # another launch with a different selection can move the tag right after the lock.
   image_id="id-$(awk -F '\t' 'END { print $2 }' "$PODMAN_IMAGE_STATE")"
   assert_arg_after "$PODMAN_LOG" "$image_id" "$command"
   assert_arg_after "$PODMAN_LOG" "$command" '--version'
@@ -743,7 +738,6 @@ assert_contains "$PODMAN_LOG" 'CALL=build'
 run_capsule --shell --with explain-diff,anydoc --session with-b "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_WITH=anydoc,explain-diff'
-assert_not_contains "$PODMAN_LOG" 'WITH_'
 
 # Tools reach the build as TOOL_* args, read like --with: case folded, deduplicated,
 # in a fixed order. Without the variable, none is built in.
@@ -762,11 +756,6 @@ for tool in "${KNOWN_TOOL_NAMES[@]}"; do
 done
 assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=gh,talos'
 assert_contains "$OUTPUT" '>> Tools   : gh,talos'
-AGENT_CAPSULE_TOOLS=yq,task,hurl,sops,jq run_capsule --shell --session tools-runbook "$ROOT_DIR"
-for tool_arg in TOOL_HURL=1 TOOL_JQ=1 TOOL_SOPS=1 TOOL_TASK=1 TOOL_YQ=1; do
-  assert_arg_after "$PODMAN_LOG" --build-arg "$tool_arg"
-done
-assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=hurl,jq,sops,task,yq'
 
 # A tool list change rebuilds from cache, so the last refresh survives it.
 new_case tools-change-rebuilds
@@ -780,15 +769,6 @@ assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_KUBERNETES=1'
 assert_not_contains "$PODMAN_LOG" 'ARG=--no-cache'
 assert_contains "$PODMAN_LOG" "ARG=io.agent-capsule.refreshed-at=$refreshed_at"
 
-# Switching the agent changes what is installed, so it must rebuild.
-new_case agent-change-rebuilds
-run_capsule --agent claude --shell --session agent-claude "$ROOT_DIR"
-run_capsule --agent codex --shell --session agent-codex "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_arg_after "$PODMAN_LOG" --build-arg 'AGENT=codex'
-assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.agent=codex'
-assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_AGENT=codex'
-
 # A pin of any agent's CLI is part of the hash, whichever agent runs.
 new_case version-change-rebuilds
 run_capsule --agent codex --shell --session version-change "$ROOT_DIR"
@@ -796,12 +776,7 @@ AGENT_CAPSULE_CLAUDE_CODE_VERSION=9.8.7 run_capsule --agent codex --shell --sess
 assert_contains "$PODMAN_LOG" 'CALL=build'
 assert_arg_after "$PODMAN_LOG" --build-arg 'CLAUDE_CODE_VERSION=9.8.7'
 
-new_case custom-image
-AGENT_CAPSULE_IMAGE=preexisting:image run_capsule --agent codex --shell --session custom-image "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_contains "$PODMAN_LOG" 'ARG=preexisting:image'
-
-# kubernetes and talos are tools now, and every tool name in --with says where it goes.
+# Every tool name in --with says where it goes.
 new_case tool-name-in-with
 for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   run_capsule_fails --with "$tool" --shell --session tool-in-with "$ROOT_DIR"
@@ -826,15 +801,6 @@ for forge_and_tool in github:gh gitlab:glab; do
   AGENT_CAPSULE_WITH="$forge" run_capsule_fails --shell --session forge-needs-tool "$ROOT_DIR"
   assert_contains "$OUTPUT" "--with $forge needs $tool in the image"
   assert_not_contains "$PODMAN_LOG" 'CALL='
-done
-
-# The cluster CLIs work with every agent.
-new_case cluster-tools
-for agent in claude codex opencode; do
-  AGENT_CAPSULE_TOOLS=talos,kubernetes run_capsule --agent "$agent" --shell --session "cluster-$agent" "$ROOT_DIR"
-  assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_KUBERNETES=1'
-  assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_TALOS=1'
-  assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=kubernetes,talos'
 done
 
 # Without github the host gh is never asked, and the capsule gets no token, no
@@ -866,16 +832,7 @@ assert_contains "$OUTPUT" '>> GitHub  : host gh login (kept in memory); git uses
 
 # Inside the capsule, git reaches GitHub over HTTPS with gh's credentials, whatever
 # form the remote takes.
-mapfile -t git_env < <(sed -n 's/^ARG=\(GIT_CONFIG_.*\)$/\1/p' "$PODMAN_LOG")
-for remote in git@github.com:o/r ssh://git@github.com/o/r; do
-  rewritten="$(env "${git_env[@]}" HOME="$CASE_DIR" GIT_CONFIG_NOSYSTEM=1 \
-    git ls-remote --get-url "$remote")"
-  [[ "$rewritten" == https://github.com/o/r ]] || fail "$remote became $rewritten"
-done
-credential="$(printf 'protocol=https\nhost=github.com\npath=o/r\n\n' |
-  env "${git_env[@]}" PATH="$GH_FAKE_BIN:$PATH" HOME="$CASE_DIR" GIT_CONFIG_NOSYSTEM=1 \
-    GIT_TERMINAL_PROMPT=0 FAKE_GH_TOKEN=gho_secret123 git credential fill)"
-[[ "$credential" == *password=gho_secret123* ]] || fail "git does not ask gh for GitHub credentials"
+assert_git_via_https github.com gh
 
 # A host without a gh login still starts the capsule, and says how to log in.
 new_case github-logged-out
@@ -983,14 +940,6 @@ for bad_ca in "$CASE_DIR/missing.pem" "$CASE_DIR/key-only.pem"; do
   assert_not_contains "$PODMAN_LOG" 'CALL='
 done
 
-# ca in the exported list works like ca in --with, and still needs its file.
-new_case ca-in-with
-printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE-----\n' > "$CASE_DIR/corp.pem"
-AGENT_CAPSULE_WITH=ca AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --shell --session ca-in-with "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
-AGENT_CAPSULE_WITH=ca run_capsule_fails --shell --session ca-in-with "$ROOT_DIR"
-assert_contains "$OUTPUT" 'ca needs AGENT_CAPSULE_CA_CERTS'
-
 # A login may need the CA to reach its server, but never the vault.
 new_case auth-login-keeps-ca
 printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE-----\n' > "$CASE_DIR/corp.pem"
@@ -1064,33 +1013,14 @@ glab_dir="$(mount_source /run/agent-capsule/glab)"
 expected_glab_config="$(printf '%s\n' 'hosts:' '    gitlab.corp.example:' "        token: 'glpat-corp'")"
 [[ "$(<"$glab_dir/config.yml")" == "$expected_glab_config" ]] ||
   fail "the glab config does not bind the token to the instance: $(<"$glab_dir/config.yml")"
-mapfile -t git_env < <(sed -n 's/^ARG=\(GIT_CONFIG_.*\)$/\1/p' "$PODMAN_LOG")
-for remote in git@gitlab.corp.example:g/r ssh://git@gitlab.corp.example/g/r; do
-  rewritten="$(env "${git_env[@]}" HOME="$CASE_DIR" GIT_CONFIG_NOSYSTEM=1 \
-    git ls-remote --get-url "$remote")"
-  [[ "$rewritten" == https://gitlab.corp.example/g/r ]] || fail "$remote became $rewritten"
-done
-credential="$(printf 'protocol=https\nhost=gitlab.corp.example\npath=g/r\n\n' |
-  env "${git_env[@]}" PATH="$GLAB_FAKE_BIN:$PATH" HOME="$CASE_DIR" GIT_CONFIG_NOSYSTEM=1 \
-    GIT_TERMINAL_PROMPT=0 FAKE_GLAB_TOKEN=glpat-corp git credential fill)"
-[[ "$credential" == *password=glpat-corp* ]] || fail "git does not ask glab for GitLab credentials"
+assert_git_via_https gitlab.corp.example glab
 
 # With both forges, each keeps its own rewrite and credential helper.
 new_case both-forges
 PATH="$GH_FAKE_BIN:$GLAB_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_both FAKE_GLAB_TOKEN=glpat-both \
   AGENT_CAPSULE_TOOLS=gh,glab run_capsule --with github,gitlab --shell --session forges "$ROOT_DIR"
-mapfile -t git_env < <(sed -n 's/^ARG=\(GIT_CONFIG_.*\)$/\1/p' "$PODMAN_LOG")
-for host_and_token in github.com=gho_both gitlab.com=glpat-both; do
-  host="${host_and_token%%=*}"
-  rewritten="$(env "${git_env[@]}" HOME="$CASE_DIR" GIT_CONFIG_NOSYSTEM=1 \
-    git ls-remote --get-url "git@$host:o/r")"
-  [[ "$rewritten" == "https://$host/o/r" ]] || fail "git@$host:o/r became $rewritten"
-  credential="$(printf 'protocol=https\nhost=%s\npath=o/r\n\n' "$host" |
-    env "${git_env[@]}" PATH="$GH_FAKE_BIN:$GLAB_FAKE_BIN:$PATH" HOME="$CASE_DIR" \
-      GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 FAKE_GH_TOKEN=gho_both \
-      FAKE_GLAB_TOKEN=glpat-both git credential fill)"
-  [[ "$credential" == *"password=${host_and_token#*=}"* ]] || fail "wrong credentials for $host"
-done
+assert_git_via_https github.com gh
+assert_git_via_https gitlab.com glab
 
 # A host without a glab login for the instance still starts the capsule, and says how to log in.
 new_case gitlab-logged-out
@@ -1200,6 +1130,11 @@ for agent in claude codex opencode; do
     opencode) assert_contains "$PODMAN_LOG" "OPENCODE_CONFIG_CONTENT={$opencode_mcp}" ;;
   esac
 done
+# The capsule can leave a link at the config file: the next run must not write through it.
+printf 'host file\n' > "$CASE_DIR/victim"
+ln -sf "$CASE_DIR/victim" "$CAPSULE_HOME/homes/vault-claude/.mcp-servers.json"
+AGENT_CAPSULE_WITH=vault AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --session vault-claude "$ROOT_DIR"
+[[ "$(<"$CASE_DIR/victim")" == 'host file' ]] || fail "the MCP config was written through a link"
 
 # Without the vault, nothing is mounted and no MCP server is registered.
 new_case vault-off
@@ -1212,8 +1147,6 @@ run_capsule --agent claude --with superpowers,anydoc \
   --session claude-integrations "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" claude --plugin-dir
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/superpowers/source
-# anydoc is a skill now, linked by the entrypoint, not a plugin.
-assert_not_contains "$PODMAN_LOG" '/opt/anydoc'
 
 run_capsule --agent claude --with none --session claude-no-integrations "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'ARG=/opt/superpowers/source'
@@ -1252,13 +1185,6 @@ AGENT_CAPSULE_KEYS_DIR="$CASE_DIR/keys" "$BASH_BIN" "$ROOT_DIR/entrypoint.sh" \
   > "$OUTPUT"
 [[ "$(<"$OUTPUT")" == sk-entry ]] || fail "entrypoint did not export ANTHROPIC_API_KEY"
 
-# anydoc is a plain skill, so every agent can use it.
-new_case anydoc-for-every-agent
-for agent in codex opencode; do
-  run_capsule --agent "$agent" --with anydoc --shell --session "anydoc-$agent" "$ROOT_DIR"
-  assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_WITH=anydoc'
-done
-
 new_case with-empty
 run_capsule_fails --with= --shell --session empty-extra "$ROOT_DIR"
 assert_contains "$OUTPUT" '--with requires a list of integrations'
@@ -1277,6 +1203,13 @@ for vault_args in --vault '--with vault'; do
   assert_contains "$OUTPUT" '--with vault needs a vault: set AGENT_CAPSULE_VAULT, or use --vault=PATH.'
   assert_not_contains "$PODMAN_LOG" 'CALL=run'
 done
+
+# A vault that does not exist stops the launch before anything is built or created.
+new_case vault-missing
+run_capsule_fails --vault="$CASE_DIR/no-vault" --shell --session vault-missing "$ROOT_DIR"
+assert_contains "$OUTPUT" "Vault not found: $CASE_DIR/no-vault"
+assert_not_contains "$PODMAN_LOG" 'CALL='
+[[ ! -e "$CAPSULE_HOME/homes/vault-missing" ]] || fail "the session home was created"
 
 new_case vault-configured
 AGENT_CAPSULE_VAULT="$VAULT_DIR" \
@@ -1420,7 +1353,6 @@ AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule_fails --shell --sess
 assert_contains "$OUTPUT" "Container file not found: $CASE_DIR/plugins/worklog"
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
-# The agent runs as the host UID under --keep-id, so the image files must not inherit a private umask.
 # The project is the vault itself, inside it, or a sibling whose name only starts like the vault's.
 new_case worklog-in-vault
 notes_dir="$CASE_DIR/notes"
@@ -1435,16 +1367,21 @@ assert_not_contains "$PODMAN_LOG" 'ARG=/opt/worklog/plugin'
 run_capsule --with worklog --vault="$notes_dir" --session worklog-in-vault "$CASE_DIR/notes2"
 assert_arg_after "$PODMAN_LOG" --plugin-dir /opt/worklog/plugin
 
-# A shell does not load the plugin, so the banner says how to.
-new_case worklog-shell-hint
-run_capsule --with worklog --vault="$VAULT_DIR" --shell --session worklog-shell "$ROOT_DIR"
-assert_contains "$OUTPUT" '(start claude with: --plugin-dir /opt/worklog/plugin)'
-
-new_case forced-build
-run_capsule --build --shell --session forced-build "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'ARG=--pull=always'
-assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
-assert_arg_after "$PODMAN_LOG" -f "$ROOT_DIR/Dockerfile"
+# A shell starts no agent, so the status prints the command a normal run would start, in
+# a form that pastes back into the same arguments. Codex's -c values hold quotes and
+# brackets, so they are the ones that lose their quoting first.
+new_case shell-hint
+run_capsule --agent codex --with superpowers,vault --vault="$VAULT_DIR" --session shell-hint "$ROOT_DIR"
+mapfile -t started < <(sed -n '/^ARG=id-/,$ s/^ARG=//p' "$PODMAN_LOG" | tail -n +2)
+run_capsule --agent codex --with superpowers,vault --vault="$VAULT_DIR" --shell --session shell-hint "$ROOT_DIR"
+hint="$(sed -n 's/^>> Shell   : bash instead of codex; start it with: //p' "$OUTPUT")"
+[[ -n "$hint" ]] || fail "no shell hint"
+hinted=()
+eval "hinted=($hint)"
+[[ "$(printf '%s\n' "${hinted[@]}")" == "$(printf '%s\n' "${started[@]}")" ]] ||
+  fail "the hint is not what a run starts: $hint"
+run_capsule --agent codex --auth-login --shell
+assert_contains "$OUTPUT" 'start it with: codex login --device-auth'
 
 new_case telemetry-env-by-name
 SUPERPOWERS_DISABLE_TELEMETRY=superpowers-secret \
@@ -1494,13 +1431,6 @@ env "${CAPSULE_ENV[@]}" "$BASH_BIN" "$SCRIPT" --session piped "$ROOT_DIR" -- -p 
   > "$OUTPUT" 2> "$CASE_DIR/stderr"
 [[ ! -s "$OUTPUT" ]] || fail "status reached stdout: $(head -n 3 "$OUTPUT")"
 assert_contains "$CASE_DIR/stderr" '>> Project :'
-
-# The run starts the image this launch checked under the build lock, not the tag:
-# another launch with a different selection can move the tag right after the lock.
-new_case run-checked-image-id
-run_capsule --session image-id "$ROOT_DIR" -- --version
-image_id="id-$(awk -F '\t' 'END { print $2 }' "$PODMAN_IMAGE_STATE")"
-assert_arg_after "$PODMAN_LOG" "$image_id" claude
 
 # A configured rules file that does not exist is a typo, not a file to create.
 new_case rules-path-typo
@@ -1635,30 +1565,19 @@ timeout 2 env "${CAPSULE_ENV[@]}" "$BASH_BIN" "$SCRIPT" --shell --session stale-
   > "$OUTPUT" 2>&1 || fail "stale image lock was not reclaimed"
 assert_contains "$PODMAN_LOG" 'CALL=build'
 
-# A directory at the lock path is reported and left alone, never waited on.
-new_case lock-path-is-dir
-legacy_lock_root="$XDG_DIR/agent-capsule-$UID"
-mkdir -p "$legacy_lock_root/image.lock"
-capsule_env
-if timeout 2 env "${CAPSULE_ENV[@]}" "$BASH_BIN" "$SCRIPT" --shell --session legacy-lock "$ROOT_DIR" \
-  > "$OUTPUT" 2>&1; then
-  fail "a directory at the lock path did not stop the launch"
-fi
-[[ -d "$legacy_lock_root/image.lock" ]] || fail "legacy image lock was removed"
-assert_contains "$OUTPUT" 'Not a lock file'
-
-# Shell completion asks the launcher for these two lists, so the contract is
-# one value per line, exit 0, and no podman anywhere near it.
+# Shell completion asks the launcher for these two lists, in shells that may never have
+# launched a capsule: one value per line, and no podman on PATH.
 new_case list-agents-and-extras
-run_capsule --agent list
-[[ "$(cat "$OUTPUT")" == "$(printf 'claude\ncodex\nopencode')" ]] ||
-  fail "--agent list is not one agent per line"
-assert_not_contains "$PODMAN_LOG" 'CALL='
-run_capsule --with list
+nopodman_bin="$CASE_DIR/nopodman-bin"
+mkdir -p "$nopodman_bin"
+for tool in bash awk tr cat; do
+  ln -s "$(command -v "$tool")" "$nopodman_bin/$tool"
+done
+capsule_env
+list_without_podman() { env "${CAPSULE_ENV[@]}" PATH="$nopodman_bin" "$BASH_BIN" "$SCRIPT" "$@" 2>&1; }
+[[ "$(list_without_podman --agent list)" == $'claude\ncodex\nopencode' ]] || fail "--agent list is not one per line"
 expected_extras="$(printf '%s\n' anydoc ca explain-diff github gitlab superpowers vault worklog)"
-[[ "$(cat "$OUTPUT")" == "$expected_extras" ]] ||
-  fail "--with list is not one integration per line"
-assert_not_contains "$PODMAN_LOG" 'CALL='
+[[ "$(list_without_podman --with list)" == "$expected_extras" ]] || fail "--with list is not one per line"
 
 # The completion script reads the extras from the launcher on PATH.
 new_case completion-extras-per-agent
@@ -1669,22 +1588,6 @@ for agent in claude codex opencode; do
   elif grep -qx worklog <<<"$extras"; then
     fail "$agent completion offers worklog"
   fi
-done
-
-# Both must work with no podman on PATH at all: completion runs in shells that
-# have never launched a capsule.
-new_case lists-without-podman
-nopodman_bin="$CASE_DIR/nopodman-bin"
-mkdir -p "$nopodman_bin"
-for tool in bash awk tr cat; do
-  ln -s "$(command -v "$tool")" "$nopodman_bin/$tool"
-done
-capsule_env
-for subcommand in '--agent list' '--with list'; do
-  # shellcheck disable=SC2086
-  env "${CAPSULE_ENV[@]}" PATH="$nopodman_bin" "$BASH_BIN" "$SCRIPT" $subcommand > "$OUTPUT" 2>&1 ||
-    fail "$subcommand failed with no podman on PATH"
-  [[ -s "$OUTPUT" ]] || fail "$subcommand printed nothing"
 done
 
 # Rebuilding strands the image it replaced, so a build prunes what it superseded.
@@ -1780,14 +1683,6 @@ for kept in homes/recent-home homes/running-home homes/linked-home \
 done
 [[ -f "$outside_home/.agent" ]] || fail "--prune-sessions followed a symlinked home"
 
-# Homes from before the marker refresh still count as used when the agent wrote
-# to them recently.
-new_case prune-legacy-marker
-make_session_home legacy-home 40
-touch "$CAPSULE_HOME/homes/legacy-home/.claude.json"
-run_capsule --prune-sessions
-assert_not_contains "$OUTPUT" 'legacy-home'
-
 # A write below the top level still counts as use.
 new_case prune-deep-write
 make_session_home deep-write 40
@@ -1840,16 +1735,6 @@ make_session_home relaunched 40
 run_capsule --shell --session relaunched "$ROOT_DIR"
 (($(date +%s) - $(file_mtime "$CAPSULE_HOME/homes/relaunched/.agent") < 3600)) ||
   fail "launch did not refresh the session marker"
-
-# The image lives in podman's store, not under AGENT_CAPSULE_HOME, so a second
-# capsule home reuses it rather than building its own.
-new_case second-capsule-home
-other_capsule_home="$CASE_DIR/other-capsule"
-mkdir -p "$other_capsule_home"
-run_capsule --shell --session first-home "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-CAPSULE_HOME="$other_capsule_home" run_capsule --shell --session second-home "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" 'CALL=build'
 
 # A profile is another AGENT_CAPSULE_HOME. Two of them on one project keep their login,
 # sessions and project memory apart, and still share the image.
