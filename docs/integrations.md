@@ -18,9 +18,9 @@ HTML explanation to `/tmp`.
 The `anydoc` integration links the
 [document conversion skill](https://github.com/firecrawl/anydoc/tree/main/skills/convert-documents-to-markdown)
 of firecrawl's anydoc into the agent's skills dir, for every agent. It converts Word,
-PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The image
-also holds the `anydoc` CLI, but the skill calls `npx -y @firecrawl/anydoc`, which
-fetches its own copy on first use, so the skill needs the network.
+PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The skill
+runs the `anydoc` CLI that the image holds, so it works offline, and
+`AGENT_CAPSULE_ANYDOC_VERSION` pins it.
 
 ## Obsidian vault over MCP
 
@@ -89,6 +89,16 @@ created. The startup banner shows which procedure is active.
   so, so that work brought in by git is left out.
 - In non-interactive `-p` runs the printed result can be the log reply rather than
   the answer, so leave `worklog` out of `--with` for those runs.
+
+## Go
+
+Every image has the Go toolchain, with gcc so that cgo and `go test -race` work. The
+`golangci-lint` tool adds [golangci-lint](https://golangci-lint.run), from the project's
+release binary, checked against the sums the release publishes:
+
+```sh
+export AGENT_CAPSULE_TOOLS=golangci-lint
+```
 
 ## Kubernetes and Talos
 

@@ -41,13 +41,13 @@ limits. Everything else on the host stays out of reach.
 - bash 4.4 or later. macOS ships bash 3.2 as `/bin/bash`, so install a current one,
   for example with Homebrew.
 - `make` for `make install` (or copy `agent-capsule`, `Dockerfile`,
-  `entrypoint.sh`, and the `plugins/` directory manually)
+  `entrypoint.sh`, `install-release.sh`, and the `plugins/` directory manually)
 
 ## Install
 
 ```sh
 make install                    # -> ~/.local/bin/agent-capsule
-                                #    ~/.local/share/agent-capsule/{Dockerfile,entrypoint.sh,plugins/}
+                                #    ~/.local/share/agent-capsule/{Dockerfile,entrypoint.sh,install-release.sh,plugins/}
 make install PREFIX=/usr/local  # alternative destination
 make uninstall                  # remove what make install copied
 nix profile install github:Niahh/agent-capsule  # or with Nix
@@ -105,13 +105,14 @@ the list rebuilds the image once.
 |---|---|---|
 | `gh` | the GitHub CLI | [GitHub](docs/integrations.md#github) |
 | `glab` | the GitLab CLI | [GitLab](docs/integrations.md#gitlab) |
-| `hurl` | Hurl and hurlfmt | [Task and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
-| `jq` | jq | [Task and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
+| `golangci-lint` | golangci-lint | [Go](docs/integrations.md#go) |
+| `hurl` | Hurl and hurlfmt | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
+| `jq` | jq | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
 | `kubernetes` | kubectl and helm | [Clusters](docs/integrations.md#kubernetes-and-talos) |
-| `sops` | sops and age | [Task and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
+| `sops` | sops and age | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
 | `talos` | talosctl | [Clusters](docs/integrations.md#kubernetes-and-talos) |
-| `task` | Task, the Taskfile runner | [Task and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
-| `yq` | yq | [Task and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
+| `task` | Task, the Taskfile runner | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
+| `yq` | yq | [Task, jq, yq, Hurl and sops](docs/integrations.md#task-jq-yq-hurl-and-sops) |
 
 Integrations are turned on per run with `--with`, or by default with
 `AGENT_CAPSULE_WITH`. They never rebuild the image.
@@ -150,7 +151,7 @@ Integrations are turned on per run with `--with`, or by default with
 - `--prune-sessions[=DAYS]`: list whole sessions idle 30+ days, or `DAYS`.
 - `--yes`: remove what the prune flag lists.
 - `--version`: print the launcher version.
-- `--versions`: print each configured tool pin, or `latest` when unpinned.
+- `--versions`: print each tool pin, or `latest` when unpinned, and the variable that sets it.
 - `-h, --help`: show the option summary.
 
 ## Command help
@@ -164,7 +165,7 @@ including image name, base tags, resource limits, paths, and volume options.
 - [Configuration](docs/configuration.md): persistent defaults, every environment variable, tool versions, state
   layout and pruning.
 - [Integrations](docs/integrations.md): Superpowers, explain-diff, anydoc, the Obsidian vault, the work
-  log, Kubernetes and Talos, Task and sops, GitHub, GitLab, private CAs, your own skills and plugins.
+  log, Go, Kubernetes and Talos, Task, jq, yq, Hurl and sops, GitHub, GitLab, private CAs, your own skills and plugins.
 - [Agents](docs/agents.md): logins, API keys, and how Codex and opencode differ from Claude Code.
 - [Profiles](docs/profiles.md): a second login for the same agent, side by side.
 - [Shell completion](docs/shell-completion.md): bash and zsh setup.
