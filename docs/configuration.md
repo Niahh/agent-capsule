@@ -14,8 +14,8 @@ export AGENT_CAPSULE_KEEPID=1
 
 Precedence is command-line flag > environment > built-in default. A command-line
 `--with` replaces the exported list instead of adding to it, `--with none` selects
-nothing. `--vault`, `--no-vault` and `--ca` add or remove one integration without
-replacing the list.
+nothing. `--vault` and `--no-vault` add or remove the vault without replacing the list.
+The rules and memory mounts change only with their flags, for one run.
 
 A one-off run does not need an export: `AGENT_CAPSULE_AGENT=codex agent-capsule .`
 works, because the launcher reads the variable from its own environment.
@@ -32,7 +32,6 @@ Selection and image lifecycle:
   full tagged reference is one image that every agent shares.
 - `AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=7`: days between full refreshes; `0` disables
   refreshes based on age.
-- `AGENT_CAPSULE_PRUNE=1`: prune superseded capsule images after a build.
 - `AGENT_CAPSULE_NODE_TAG=trixie-slim`: Node base image tag.
 - `AGENT_CAPSULE_GO_TAG=trixie`: Go toolchain image tag.
 - `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile.
@@ -57,14 +56,9 @@ Shared state and mounts:
 
 - `AGENT_CAPSULE_SHARED_RULES=$AGENT_CAPSULE_HOME/CLAUDE.md`: global rules file. Only
   the default is created when missing; any other path must exist.
-- `AGENT_CAPSULE_SHARED_RULES_ENABLED=1`: set to `0` to disable global rules.
-- `AGENT_CAPSULE_SHARED_RULES_READONLY=1`: set to `0` for a writable rules mount.
 - `AGENT_CAPSULE_WORKLOG_PROCEDURE=$AGENT_CAPSULE_HOME/log-work.md`: worklog
   procedure. The default file is used only when it exists; a path set here must
   exist.
-- `AGENT_CAPSULE_SHARED_MEMORY_ENABLED=1`: set to `0` to disable Claude project
-  memory sharing.
-- `AGENT_CAPSULE_SHARED_MEMORY_READONLY=0`: set to `1` for read-only shared memory.
 - `AGENT_CAPSULE_SHARE_AUTH=1`: set to `0` to stop sharing the selected credentials
   file across sessions.
 - `AGENT_CAPSULE_VAULT=`: the host vault directory that `vault` mounts.
