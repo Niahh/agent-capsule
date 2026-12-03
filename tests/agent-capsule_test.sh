@@ -1130,6 +1130,11 @@ for agent in claude codex opencode; do
     opencode) assert_contains "$PODMAN_LOG" "OPENCODE_CONFIG_CONTENT={$opencode_mcp}" ;;
   esac
 done
+# The capsule can leave a link at the config file: the next run must not write through it.
+printf 'host file\n' > "$CASE_DIR/victim"
+ln -sf "$CASE_DIR/victim" "$CAPSULE_HOME/homes/vault-claude/.mcp-servers.json"
+AGENT_CAPSULE_WITH=vault AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --session vault-claude "$ROOT_DIR"
+[[ "$(<"$CASE_DIR/victim")" == 'host file' ]] || fail "the MCP config was written through a link"
 
 # Without the vault, nothing is mounted and no MCP server is registered.
 new_case vault-off
