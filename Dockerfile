@@ -24,24 +24,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Every RUN after an ARG has that arg's value in its cache key, so each ARG sits just above the RUN that reads it.
 # A *_VERSION left empty, as the launcher passes it unless pinned, means latest.
 
-# Install golangci-lint from the official prebuilt binary (the project advises
-# against `go install`). Land it in /usr/local/bin, not $GOPATH/bin: /home/dev is
-# bind-mounted at runtime and would mask /home/dev/go/bin. When pinned, install.sh
-# comes from the same release tag so the installer matches what it installs.
-ARG GOLANGCI_LINT_VERSION=""
-RUN if [ -n "$GOLANGCI_LINT_VERSION" ]; then \
-      curl -sSfL "https://raw.githubusercontent.com/golangci/golangci-lint/$GOLANGCI_LINT_VERSION/install.sh" \
-        | sh -s -- -b /usr/local/bin "$GOLANGCI_LINT_VERSION"; \
-    else \
-      curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
-        | sh -s -- -b /usr/local/bin; \
-    fi
-
 # Extensions are in every image and stay inert until --with turns them on, so --with
 # never rebuilds. Files that become agent state stay under /opt because /home/dev is
 # bind-mounted from the host session home at runtime. Bundled skills live under
 # /opt/agent-capsule/skills/<integration>/<skill>/, and the entrypoint links those of
 # the selected integrations into the agent's skills dir.
+
+# The skill runs the CLI through npx, which downloads its own latest copy: point it at the
+# installed one, which works offline and follows ANYDOC_VERSION.
 ARG ANYDOC_VERSION=""
 RUN npm install -g "@firecrawl/anydoc@${ANYDOC_VERSION:-latest}" \
     && anydoc_installed="$(node -p "require('$(npm root -g)/@firecrawl/anydoc/package.json').version")" \
@@ -49,6 +39,7 @@ RUN npm install -g "@firecrawl/anydoc@${ANYDOC_VERSION:-latest}" \
     && skill_dir=/opt/agent-capsule/skills/anydoc/convert-documents-to-markdown \
     && mkdir -p "$skill_dir" \
     && curl -sSfL "$anydoc_raw/skills/convert-documents-to-markdown/SKILL.md" -o "$skill_dir/SKILL.md" \
+    && sed -i 's|npx -y @firecrawl/anydoc |anydoc |' "$skill_dir/SKILL.md" \
     && npm cache clean --force
 
 # Pinned to a gist revision, so image rebuilds are reproducible.
@@ -81,6 +72,7 @@ RUN superpowers_ref="${SUPERPOWERS_VERSION:-latest}" \
 # Tools are the CLIs a user lists in AGENT_CAPSULE_TOOLS, one layer each, below the
 # extensions so a change to the list reuses their layers. The defaults mirror the
 # launcher's, so a bare `docker build .` installs none of them.
+COPY install-release.sh /usr/local/bin/install-release
 
 # Release binaries, checked against the SHA-256 sums published beside them.
 ARG TOOL_KUBERNETES=0
@@ -103,68 +95,27 @@ RUN if [ "$TOOL_KUBERNETES" = 1 ]; then \
       && rm /tmp/helm.tar.gz; \
     fi
 
-# Checked like the kubernetes binaries. talos's install script is not used
-# because it checks every version against the latest release's sums.
+# talos's install script is not used because it checks every version against the latest
+# release's sums.
 ARG TOOL_TALOS=0
 ARG TALOSCTL_VERSION=""
 RUN if [ "$TOOL_TALOS" = 1 ]; then \
-      talos_release=https://github.com/siderolabs/talos/releases \
-      && talosctl_version="${TALOSCTL_VERSION:-latest}" \
-      && if [ "$talosctl_version" = latest ]; then \
-        talosctl_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$talos_release/latest")" \
-        && talosctl_version="${talosctl_version##*/}"; \
-      fi \
-      && talosctl_file="talosctl-linux-$(dpkg --print-architecture)" \
-      && talosctl_url="$talos_release/download/$talosctl_version" \
-      && curl -sSfL "$talosctl_url/$talosctl_file" -o /usr/local/bin/talosctl \
-      && printf '%s  /usr/local/bin/talosctl\n' \
-        "$(curl -sSfL "$talosctl_url/sha256sum.txt" | awk -v file="$talosctl_file" '$2 == file {print $1}')" \
-        | sha256sum -c - \
-      && chmod 0755 /usr/local/bin/talosctl; \
+      install-release https://github.com/siderolabs/talos/releases "$TALOSCTL_VERSION" \
+        'talosctl-linux-{arch}' sha256sum.txt talosctl; \
     fi
 
-# Checked against the release's own sums, like talosctl.
 ARG TOOL_GH=0
 ARG GH_VERSION=""
 RUN if [ "$TOOL_GH" = 1 ]; then \
-      gh_release=https://github.com/cli/cli/releases \
-      && gh_version="${GH_VERSION:-latest}" \
-      && if [ "$gh_version" = latest ]; then \
-        gh_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$gh_release/latest")" \
-        && gh_version="${gh_version##*/}"; \
-      fi \
-      && gh_name="gh_${gh_version#v}_linux_$(dpkg --print-architecture)" \
-      && gh_url="$gh_release/download/$gh_version" \
-      && curl -sSfL "$gh_url/$gh_name.tar.gz" -o /tmp/gh.tar.gz \
-      && printf '%s  /tmp/gh.tar.gz\n' \
-        "$(curl -sSfL "$gh_url/gh_${gh_version#v}_checksums.txt" \
-          | awk -v file="$gh_name.tar.gz" '$2 == file {print $1}')" \
-        | sha256sum -c - \
-      && tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 --no-same-owner \
-        "$gh_name/bin/gh" \
-      && rm /tmp/gh.tar.gz; \
+      install-release https://github.com/cli/cli/releases "$GH_VERSION" \
+        'gh_{v}_linux_{arch}.tar.gz' 'gh_{v}_checksums.txt' 'gh_{v}_linux_{arch}/bin/gh'; \
     fi
 
-# Checked against the release's own sums, like gh.
 ARG TOOL_GLAB=0
 ARG GLAB_VERSION=""
 RUN if [ "$TOOL_GLAB" = 1 ]; then \
-      glab_release=https://gitlab.com/gitlab-org/cli/-/releases \
-      && glab_version="${GLAB_VERSION:-latest}" \
-      && if [ "$glab_version" = latest ]; then \
-        glab_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$glab_release/permalink/latest")" \
-        && glab_version="${glab_version##*/}"; \
-      fi \
-      && glab_name="glab_${glab_version#v}_linux_$(dpkg --print-architecture)" \
-      && glab_url="$glab_release/$glab_version/downloads" \
-      && curl -sSfL "$glab_url/$glab_name.tar.gz" -o /tmp/glab.tar.gz \
-      && printf '%s  /tmp/glab.tar.gz\n' \
-        "$(curl -sSfL "$glab_url/checksums.txt" \
-          | awk -v file="$glab_name.tar.gz" '$2 == file {print $1}')" \
-        | sha256sum -c - \
-      && tar -xzf /tmp/glab.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
-        bin/glab \
-      && rm /tmp/glab.tar.gz; \
+      install-release https://gitlab.com/gitlab-org/cli/-/releases "$GLAB_VERSION" \
+        'glab_{v}_linux_{arch}.tar.gz' checksums.txt bin/glab; \
     fi
 
 # Debian's package, which apt verifies. Upstream tags look like jq-1.8.2, which the pin format rejects.
@@ -174,90 +125,44 @@ RUN if [ "$TOOL_JQ" = 1 ]; then \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
-# Each checksums line holds every hash of a file, in the column order checksums_hashes_order gives.
 ARG TOOL_YQ=0
 ARG YQ_VERSION=""
 RUN if [ "$TOOL_YQ" = 1 ]; then \
-      yq_release=https://github.com/mikefarah/yq/releases \
-      && yq_version="${YQ_VERSION:-latest}" \
-      && if [ "$yq_version" = latest ]; then \
-        yq_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$yq_release/latest")" \
-        && yq_version="${yq_version##*/}"; \
-      fi \
-      && yq_file="yq_linux_$(dpkg --print-architecture)" \
-      && yq_url="$yq_release/download/$yq_version" \
-      && curl -sSfL "$yq_url/$yq_file" -o /usr/local/bin/yq \
-      && curl -sSfL "$yq_url/checksums_hashes_order" -o /tmp/yq_hashes_order \
-      && curl -sSfL "$yq_url/checksums" -o /tmp/yq_checksums \
-      && printf '%s  /usr/local/bin/yq\n' \
-        "$(awk -v file="$yq_file" 'NR == FNR { if ($0 == "SHA-256") col = FNR + 1; next } $1 == file { print $col }' \
-          /tmp/yq_hashes_order /tmp/yq_checksums)" \
-        | sha256sum -c - \
-      && chmod 0755 /usr/local/bin/yq \
-      && rm /tmp/yq_hashes_order /tmp/yq_checksums; \
+      install-release https://github.com/mikefarah/yq/releases "$YQ_VERSION" 'yq_linux_{arch}' checksums yq; \
     fi
 
-# Checked against the release's own sums, like gh.
 ARG TOOL_TASK=0
 ARG TASK_VERSION=""
 RUN if [ "$TOOL_TASK" = 1 ]; then \
-      task_release=https://github.com/go-task/task/releases \
-      && task_version="${TASK_VERSION:-latest}" \
-      && if [ "$task_version" = latest ]; then \
-        task_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$task_release/latest")" \
-        && task_version="${task_version##*/}"; \
-      fi \
-      && task_name="task_linux_$(dpkg --print-architecture).tar.gz" \
-      && task_url="$task_release/download/$task_version" \
-      && curl -sSfL "$task_url/$task_name" -o /tmp/task.tar.gz \
-      && printf '%s  /tmp/task.tar.gz\n' \
-        "$(curl -sSfL "$task_url/task_checksums.txt" | awk -v file="$task_name" '$2 == file {print $1}')" \
-        | sha256sum -c - \
-      && tar -xzf /tmp/task.tar.gz -C /usr/local/bin --no-same-owner task \
-      && rm /tmp/task.tar.gz; \
+      install-release https://github.com/go-task/task/releases "$TASK_VERSION" \
+        'task_linux_{arch}.tar.gz' task_checksums.txt task; \
     fi
 
-# sops is checked like gh. age publishes Sigsum proofs rather than SHA-256 sums, so it
-# comes from Debian, which apt verifies.
+# age publishes Sigsum proofs rather than SHA-256 sums, so it comes from Debian, which apt verifies.
 ARG TOOL_SOPS=0
 ARG SOPS_VERSION=""
 RUN if [ "$TOOL_SOPS" = 1 ]; then \
       apt-get update && apt-get install -y --no-install-recommends age \
       && rm -rf /var/lib/apt/lists/* \
-      && sops_release=https://github.com/getsops/sops/releases \
-      && sops_version="${SOPS_VERSION:-latest}" \
-      && if [ "$sops_version" = latest ]; then \
-        sops_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$sops_release/latest")" \
-        && sops_version="${sops_version##*/}"; \
-      fi \
-      && sops_file="sops-$sops_version.linux.$(dpkg --print-architecture)" \
-      && sops_url="$sops_release/download/$sops_version" \
-      && curl -sSfL "$sops_url/$sops_file" -o /usr/local/bin/sops \
-      && printf '%s  /usr/local/bin/sops\n' \
-        "$(curl -sSfL "$sops_url/sops-$sops_version.checksums.txt" \
-          | awk -v file="$sops_file" '$2 == file {print $1}')" \
-        | sha256sum -c - \
-      && chmod 0755 /usr/local/bin/sops; \
+      && install-release https://github.com/getsops/sops/releases "$SOPS_VERSION" \
+        'sops-{tag}.linux.{arch}' 'sops-{tag}.checksums.txt' sops; \
     fi
 
-# Upstream's .deb, checked against its .sha256, so apt pulls in the libcurl and libxml2
-# that hurl links against. Hurl tags carry no leading v.
+# Upstream's .deb, so apt pulls in the libcurl and libxml2 that hurl links against.
 ARG TOOL_HURL=0
 ARG HURL_VERSION=""
 RUN if [ "$TOOL_HURL" = 1 ]; then \
-      hurl_release=https://github.com/Orange-OpenSource/hurl/releases \
-      && hurl_version="${HURL_VERSION:-latest}" \
-      && if [ "$hurl_version" = latest ]; then \
-        hurl_version="$(curl -sSfL -o /dev/null -w '%{url_effective}' "$hurl_release/latest")" \
-        && hurl_version="${hurl_version##*/}"; \
-      fi \
-      && hurl_file="hurl_${hurl_version}_$(dpkg --print-architecture).deb" \
-      && hurl_url="$hurl_release/download/$hurl_version" \
-      && curl -sSfL "$hurl_url/$hurl_file" -o /tmp/hurl.deb \
-      && printf '%s  /tmp/hurl.deb\n' "$(curl -sSfL "$hurl_url/$hurl_file.sha256")" \
-        | sha256sum -c - \
-      && apt-get update && apt-get install -y --no-install-recommends /tmp/hurl.deb \
-      && rm -rf /var/lib/apt/lists/* /tmp/hurl.deb; \
+      install-release https://github.com/Orange-OpenSource/hurl/releases "$HURL_VERSION" \
+        'hurl_{v}_{arch}.deb' 'hurl_{v}_{arch}.deb.sha256'; \
+    fi
+
+# The project's prebuilt binary, which it recommends over go install.
+ARG TOOL_GOLANGCI_LINT=0
+ARG GOLANGCI_LINT_VERSION=""
+RUN if [ "$TOOL_GOLANGCI_LINT" = 1 ]; then \
+      install-release https://github.com/golangci/golangci-lint/releases "$GOLANGCI_LINT_VERSION" \
+        'golangci-lint-{v}-linux-{arch}.tar.gz' 'golangci-lint-{v}-checksums.txt' \
+        'golangci-lint-{v}-linux-{arch}/golangci-lint'; \
     fi
 
 # One CLI, not three: a run uses exactly one agent and each package is large.
@@ -280,6 +185,9 @@ RUN case "$AGENT" in \
 COPY entrypoint.sh /usr/local/bin/agent-capsule-entrypoint.sh
 # Inert unless --plugin-dir names it.
 COPY plugins/worklog /opt/worklog/plugin
+# COPY keeps the modes of the build context, and a checkout cloned under umask 077 has
+# private files, which the other user that --keep-id runs as could not read.
+RUN chmod 0755 /usr/local/bin/agent-capsule-entrypoint.sh && chmod -R a+rX /opt/worklog/plugin
 
 ENV HOME=/home/dev \
     GOPATH=/home/dev/go \

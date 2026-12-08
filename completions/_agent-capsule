@@ -70,7 +70,7 @@ _arguments -S \
   '(--prune-sessions)--prune-caches=-[list caches of sessions idle 30+ days, or DAYS]::days:' \
   '(--prune-caches)--prune-sessions=-[list whole sessions idle 30+ days, or DAYS]::days:' \
   '--yes[remove what the prune flag lists]' \
-  '(- *)--versions[print configured tool versions]' \
+  '(- *)--versions[print each tool pin and the variable that sets it]' \
   '(- *)--version[print the launcher version]' \
   '(- *)'{-h,--help}'[show this help]' \
   '1:project directory:_files -/' \

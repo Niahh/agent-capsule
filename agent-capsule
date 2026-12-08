@@ -25,7 +25,7 @@
 #   --prune-sessions[=DAYS]
 #                          list whole sessions idle 30+ days, or DAYS
 #   --yes                  remove what a prune flag lists
-#   --versions             print configured tool versions
+#   --versions             print each tool pin and the variable that sets it
 #   --version              print the launcher version
 #   -h, --help             show this help
 #
@@ -38,8 +38,8 @@
 #   gitlab lends glab the host's glab login for AGENT_CAPSULE_GITLAB_HOST, and needs the glab tool.
 #
 # Tools, built into the image from AGENT_CAPSULE_TOOLS:
-#   gh, glab, hurl (hurl and hurlfmt), jq, kubernetes (kubectl and helm), sops (sops and age),
-#   talos (talosctl), task, yq
+#   gh, glab, golangci-lint, hurl (hurl and hurlfmt), jq, kubernetes (kubectl and helm),
+#   sops (sops and age), talos (talosctl), task, yq
 #
 # Documentation: https://github.com/Niahh/agent-capsule
 #
@@ -166,9 +166,8 @@ KNOWN_EXTRAS=(anydoc ca explain-diff github gitlab superpowers vault worklog)
 
 # CLIs built into the image, chosen once per user rather than per run: a change to
 # the list rebuilds the image, and --with never does.
-KNOWN_TOOLS=(gh glab hurl jq kubernetes sops talos task yq)
+KNOWN_TOOLS=(gh glab golangci-lint hurl jq kubernetes sops talos task yq)
 
-BUILD_DIR="$STATE_DIR/build"
 AUTH_ROOT_DIR="$STATE_DIR/auth-home"
 
 # One rules file for every agent; only the in-container mount target differs
@@ -774,7 +773,7 @@ while [[ "${1:-}" == -* ]]; do
       echo "agent-capsule $VERSION"
       for row in "${PINS[@]}"; do
         read -r pin_tool pin_var _ <<<"$row"
-        echo "$pin_tool $(selected_version "${PIN[$pin_var]}")"
+        echo "$pin_tool $(selected_version "${PIN[$pin_var]}") (AGENT_CAPSULE_$pin_var)"
       done
       exit 0
       ;;
@@ -1336,7 +1335,7 @@ add_mount() { # src dest [ro]
 # ----------------------------------------------------------------------------
 # Prepare persistent dirs
 # ----------------------------------------------------------------------------
-mkdir -p "$BUILD_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
+mkdir -p "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
 chmod 700 "$STATE_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR" 2>/dev/null || true
 
 [[ "$AUTH_LOGIN" == "1" ]] || ensure_session_agent_marker "$HOME_DIR"
@@ -1414,23 +1413,22 @@ MCPCONFIG
 fi
 
 DOCKERFILE_SRC="$(resolve_dockerfile)"
-DOCKERFILE_HASH="$(sha256_file "$DOCKERFILE_SRC")"
-# The entrypoint ships beside the Dockerfile in every install layout, so
-# resolve_dockerfile already found its directory.
-ENTRYPOINT_SRC="$(dirname "$DOCKERFILE_SRC")/entrypoint.sh"
-[[ -f "$ENTRYPOINT_SRC" ]] || {
-  echo "Container entrypoint not found: $ENTRYPOINT_SRC" >&2
-  exit 1
-}
-ENTRYPOINT_HASH="$(sha256_file "$ENTRYPOINT_SRC")"
-
-WORKLOG_PLUGIN_SRC="$(dirname "$DOCKERFILE_SRC")/plugins/worklog"
-[[ -f "$WORKLOG_PLUGIN_SRC/.claude-plugin/plugin.json" ]] || {
-  echo "Container plugin not found: $WORKLOG_PLUGIN_SRC" >&2
-  exit 1
-}
-# The image copies the plugin whether or not this run selects it.
-WORKLOG_HASH="$(sha256_dir "$WORKLOG_PLUGIN_SRC")"
+# The Dockerfile's directory is the build context, used in place: every install layout puts
+# what it copies beside it, and the repository's .dockerignore keeps the rest out. Every image
+# copies all of it, so an edit to any of it rebuilds, whatever this run selects.
+BUILD_CONTEXT_DIR="$(dirname "$DOCKERFILE_SRC")"
+CONTEXT_HASHES=("$(sha256_file "$DOCKERFILE_SRC")")
+for context_path in entrypoint.sh install-release.sh plugins/worklog; do
+  context_path="$BUILD_CONTEXT_DIR/$context_path"
+  if [[ -d "$context_path" ]]; then
+    CONTEXT_HASHES+=("$(sha256_dir "$context_path")")
+  elif [[ -f "$context_path" ]]; then
+    CONTEXT_HASHES+=("$(sha256_file "$context_path")")
+  else
+    echo "Container file not found: $context_path" >&2
+    exit 1
+  fi
+done
 
 # ----------------------------------------------------------------------------
 # Build image if needed
@@ -1445,9 +1443,7 @@ for row in "${PINS[@]}"; do
   PIN_BUILD_ARGS+=(--build-arg "$pin_var=${PIN[$pin_var]}")
 done
 HASH="$(printf '%s\n' \
-  "$NODE_TAG" "$GO_TAG" "$AGENT" "$TOOLS" "${PIN_VALUES[@]}" "$DOCKERFILE_HASH" "$ENTRYPOINT_HASH" \
-  "$WORKLOG_HASH" | sha256_stream)"
-BUILD_CONTEXT_DIR="$BUILD_DIR/context"
+  "$NODE_TAG" "$GO_TAG" "$AGENT" "$TOOLS" "${PIN_VALUES[@]}" "${CONTEXT_HASHES[@]}" | sha256_stream)"
 
 # Freshness is checked inside the lock only. An unlocked pre-check would let runs
 # that do not build skip the lock, at the cost of a second inspect on runs that do.
@@ -1490,18 +1486,6 @@ if [[ "$AUTH_LOGIN" == "1" && "$FORCE_BUILD" != "1" && "$IMAGE_AGENT" == "$AGENT
 fi
 
 if [[ "$NEEDS_BUILD" == "1" ]]; then
-  mkdir -p "$BUILD_CONTEXT_DIR"
-  cp -f "$DOCKERFILE_SRC" "$BUILD_CONTEXT_DIR/Dockerfile"
-  cp -f "$ENTRYPOINT_SRC" "$BUILD_CONTEXT_DIR/entrypoint.sh"
-  chmod 0755 "$BUILD_CONTEXT_DIR/entrypoint.sh"
-  # Nix store copies are read-only, so make the previous copy removable first.
-  if [[ -e "$BUILD_CONTEXT_DIR/plugins" ]]; then
-    chmod -R u+w "$BUILD_CONTEXT_DIR/plugins"
-    rm -rf "$BUILD_CONTEXT_DIR/plugins"
-  fi
-  mkdir -p "$BUILD_CONTEXT_DIR/plugins"
-  cp -R "$WORKLOG_PLUGIN_SRC" "$BUILD_CONTEXT_DIR/plugins/worklog"
-  chmod -R u+w,a+rX "$BUILD_CONTEXT_DIR/plugins"
   BUILD_SELECTION_ARGS=(--build-arg "AGENT=$AGENT")
   for tool in "${KNOWN_TOOLS[@]}"; do
     build_arg="TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')"
@@ -1534,6 +1518,7 @@ if [[ "$NEEDS_BUILD" == "1" ]]; then
     --label "io.agent-capsule.refreshed-at=$REFRESHED_AT" \
     --label "io.agent-capsule.agent=$AGENT" \
     --label "io.agent-capsule.tools=${TOOLS:-none}" \
+    -f "$DOCKERFILE_SRC" \
     -t "$IMAGE_REF" "$BUILD_CONTEXT_DIR"
   prune_superseded_images
 fi

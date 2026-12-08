@@ -16,7 +16,8 @@ jobs:
           prefix="$RUNNER_TEMP/prefix"
           make install PREFIX="$prefix"
           for file in bin/agent-capsule share/agent-capsule/Dockerfile share/agent-capsule/entrypoint.sh \
-            share/bash-completion/completions/agent-capsule share/zsh/site-functions/_agent-capsule; do
+            share/agent-capsule/install-release.sh share/bash-completion/completions/agent-capsule \
+            share/zsh/site-functions/_agent-capsule; do
             test -f "$prefix/$file"
           done
           diff -r plugins/worklog "$prefix/share/agent-capsule/plugins/worklog"
@@ -51,18 +52,12 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build the ${{ matrix.agent }} image with every tool
         run: |
-          docker build -t agent-capsule:test \
-            --build-arg "AGENT=${{ matrix.agent }}" \
-            --build-arg TOOL_GH=1 \
-            --build-arg TOOL_GLAB=1 \
-            --build-arg TOOL_KUBERNETES=1 \
-            --build-arg TOOL_TALOS=1 \
-            --build-arg TOOL_JQ=1 \
-            --build-arg TOOL_YQ=1 \
-            --build-arg TOOL_TASK=1 \
-            --build-arg TOOL_SOPS=1 \
-            --build-arg TOOL_HURL=1 \
-            .
+          # Every tool the launcher knows, read from its own list.
+          tool_args=()
+          for tool in $(sed -n 's/^KNOWN_TOOLS=(\(.*\))$/\1/p' agent-capsule); do
+            tool_args+=(--build-arg "TOOL_$(printf '%s' "$tool" | tr 'a-z-' 'A-Z_')=1")
+          done
+          docker build -t agent-capsule:test --build-arg "AGENT=${{ matrix.agent }}" "${tool_args[@]}" .
       - name: Only the selected agent is installed
         run: |
           docker run --rm -e "AGENT_CAPSULE_AGENT=${{ matrix.agent }}" \
@@ -78,7 +73,14 @@ jobs:
         run: |
           skills=/opt/agent-capsule/skills
           docker run --rm agent-capsule:test bash -c 'command -v anydoc'
-          docker run --rm agent-capsule:test test -f "$skills/anydoc/convert-documents-to-markdown/SKILL.md"
+          anydoc_skill="$skills/anydoc/convert-documents-to-markdown/SKILL.md"
+          docker run --rm agent-capsule:test test -f "$anydoc_skill"
+          # The skill must call the installed CLI, not an npx download.
+          docker run --rm agent-capsule:test grep -q '^anydoc ' "$anydoc_skill"
+          if docker run --rm agent-capsule:test grep -q npx "$anydoc_skill"; then
+            echo "the anydoc skill still calls npx" >&2
+            exit 1
+          fi
           docker run --rm agent-capsule:test bash -c 'test -d /opt/superpowers/source'
           docker run --rm agent-capsule:test test -f "$skills/explain-diff/explain-diff-html/SKILL.md"
           docker run --rm agent-capsule:test mcpvault --help
@@ -88,6 +90,8 @@ jobs:
           docker run --rm agent-capsule:test kubectl version --client
           docker run --rm agent-capsule:test helm version
           docker run --rm agent-capsule:test talosctl version --client
+      - name: golangci-lint is installed
+        run: docker run --rm agent-capsule:test golangci-lint --version
       - name: gh is installed
         run: docker run --rm agent-capsule:test gh --version
       - name: glab is installed, with usage telemetry off
@@ -202,7 +206,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # The launcher builds from the checkout in place, which a umask of 077 makes private.
+      - run: chmod -R go-rwx entrypoint.sh plugins/worklog
       - run: docker build -t agent-capsule:default .
+      - name: Another user, as under --keep-id, runs the entrypoint and reads the worklog plugin
+        run: |
+          docker run --rm --user 1000:1000 agent-capsule:default \
+            cat /opt/worklog/plugin/hooks/worklog.mjs > /dev/null
       - name: Every extension is present
         run: |
           skills=/opt/agent-capsule/skills
@@ -216,7 +226,7 @@ jobs:
         run: |
           # Otherwise a broken image would pass every absence check below.
           docker run --rm agent-capsule:default true
-          for tool in kubectl helm talosctl gh glab jq yq task sops age hurl; do
+          for tool in kubectl helm talosctl gh glab golangci-lint jq yq task sops age hurl; do
             if docker run --rm agent-capsule:default bash -c "command -v $tool"; then
               echo "$tool is present in the default image" >&2
               exit 1
