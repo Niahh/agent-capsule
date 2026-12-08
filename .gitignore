@@ -9,3 +9,6 @@ nbproject/
 *.sublime-project
 *.sublime-workspace
 
+
+# Local issues and specs from the agent skills (docs/agents/issue-tracker.md)
+.scratch/
