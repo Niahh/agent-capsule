@@ -3,8 +3,8 @@
 ## Superpowers
 
 The `superpowers` integration activates the [Superpowers](https://github.com/obra/superpowers)
-checkout through each agent's plugin mechanism. It is cloned into the image when
-selected, so it needs no network access to load afterwards.
+checkout through each agent's plugin mechanism. Every image holds a clone, so it loads without
+network access.
 
 ## explain-diff
 
@@ -18,9 +18,9 @@ HTML explanation to `/tmp`.
 The `anydoc` integration links the
 [document conversion skill](https://github.com/firecrawl/anydoc/tree/main/skills/convert-documents-to-markdown)
 of firecrawl's anydoc into the agent's skills dir, for every agent. It converts Word,
-PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The image
-also holds the `anydoc` CLI, but the skill calls `npx -y @firecrawl/anydoc`, which
-fetches its own copy on first use, so the skill needs the network.
+PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF files to Markdown. The skill
+runs the `anydoc` CLI that the image holds, so it works offline, and
+`AGENT_CAPSULE_ANYDOC_VERSION` pins it.
 
 ## Obsidian vault over MCP
 
@@ -90,11 +90,21 @@ created. The startup banner shows which procedure is active.
 - In non-interactive `-p` runs the printed result can be the log reply rather than
   the answer, so leave `worklog` out of `--with` for those runs.
 
+## Go
+
+Every image has the Go toolchain, with gcc so that cgo and `go test -race` work. The
+`golangci-lint` tool adds [golangci-lint](https://golangci-lint.run), from the project's
+release binary, checked against the sums the release publishes:
+
+```sh
+export AGENT_CAPSULE_TOOLS=golangci-lint
+```
+
 ## Kubernetes and Talos
 
 The `kubernetes` tool installs `kubectl` and `helm`, and the `talos` tool installs
-`talosctl`. List them in `AGENT_CAPSULE_TOOLS`; the next launch rebuilds the image once.
-Both work with every agent. Their configuration stays on the host until you mount it:
+`talosctl`. List them in `AGENT_CAPSULE_TOOLS`. Their configuration stays on the host until you
+mount it:
 
 ```sh
 export AGENT_CAPSULE_TOOLS=kubernetes,talos
@@ -114,8 +124,7 @@ inside the image.
 The `task` tool installs [Task](https://taskfile.dev), `jq` installs jq, `yq` installs
 [mikefarah's yq](https://github.com/mikefarah/yq), `hurl` installs [Hurl](https://hurl.dev) with
 hurlfmt, and `sops` installs [sops](https://github.com/getsops/sops) with
-[age](https://github.com/FiloSottile/age).
-List them in `AGENT_CAPSULE_TOOLS`; the next launch rebuilds the image once.
+[age](https://github.com/FiloSottile/age). List them in `AGENT_CAPSULE_TOOLS`.
 
 sops finds no age key in the capsule until you mount one where it
 [looks for it](https://getsops.io/docs/usage/identities/age/):
@@ -204,12 +213,12 @@ when no keyring is available.
 ## Private CA
 
 To reach self-hosted resources whose certificates come from a private CA, name the CA
-in PEM form and turn on the `ca` integration for the runs that need it, with `--ca` for
-one run or `ca` in `AGENT_CAPSULE_WITH` for every run:
+in PEM form and turn on the `ca` integration for the runs that need it, with `--with ca` for one run
+or `ca` in `AGENT_CAPSULE_WITH` for every run:
 
 ```sh
 export AGENT_CAPSULE_CA_CERTS=/usr/local/share/ca-certificates/corp-root.crt
-agent-capsule --ca .
+agent-capsule --with ca .
 ```
 
 - The variable alone mounts nothing, so it is safe to export from a shell profile.
@@ -245,6 +254,6 @@ git clone https://example.com/my-plugin.git ~/.agent-capsule/plugins/claude/my-p
 - Names may contain letters, digits, dots, underscores and hyphens, and may not begin
   with a dot. Other folders are skipped with a notice.
 - A skill named like a bundled one stops the launch: rename yours.
-- `--auth-login` gets neither. The startup banner lists what was found, and in `--shell`
-  mode it shows the `--plugin-dir` flags to start claude with.
+- `--auth-login` gets neither. The startup banner lists what was found. In `--shell` mode, it
+  prints the command that starts the agent with them, as it does for every integration.
 - Each [profile](profiles.md) has its own folders. To share them, symlink them.

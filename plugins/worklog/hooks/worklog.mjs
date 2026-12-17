@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 const vault = process.env.AGENT_CAPSULE_VAULT_DEST || '/vault';
 const stateDir = join(homedir(), '.claude', 'worklog');
@@ -116,14 +116,8 @@ try {
 } catch {
   process.exit(0);
 }
-// Logging edits the vault, which would then count as new work.
-let vaultRoot = resolve(vault);
-try {
-  vaultRoot = realpathSync(vault);
-} catch {
-  // A missing vault cannot contain the repository.
-}
-if (`${top}/`.startsWith(`${vaultRoot}/`)) process.exit(0);
+// Logging edits the vault, which would then count as new work. A missing vault cannot contain the repository.
+if (existsSync(vault) && `${top}/`.startsWith(`${realpathSync(vault)}/`)) process.exit(0);
 
 const stateFile = join(stateDir, sessionId);
 const save = (state) => {
@@ -160,8 +154,8 @@ if (mode === 'snapshot') {
   } catch {
     // No prompt seen yet in this session: this check only sets the baseline.
   }
-  // The diff reads both trees from the baseline's store. A baseline from before stores were
-  // per snapshot, or whose store was pruned, cannot be read and only gets replaced.
+  // The diff reads both trees from the baseline's store. A baseline whose store was pruned cannot be read
+  // and only gets replaced.
   const usable = base?.top === top && Boolean(base.store) && existsSync(base.store);
   const store = usable ? base.store : newStore();
   const tree = snapshot(top, store);

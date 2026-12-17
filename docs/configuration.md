@@ -14,8 +14,8 @@ export AGENT_CAPSULE_KEEPID=1
 
 Precedence is command-line flag > environment > built-in default. A command-line
 `--with` replaces the exported list instead of adding to it, `--with none` selects
-nothing. `--vault`, `--no-vault` and `--ca` add or remove one integration without
-replacing the list.
+nothing. `--vault` and `--no-vault` add or remove the vault without replacing the list.
+The rules and memory mounts change only with their flags, for one run.
 
 A one-off run does not need an export: `AGENT_CAPSULE_AGENT=codex agent-capsule .`
 works, because the launcher reads the variable from its own environment.
@@ -26,18 +26,18 @@ Selection and image lifecycle:
 
 - `AGENT_CAPSULE_AGENT=claude`: default agent (`claude`, `codex`, or `opencode`).
 - `AGENT_CAPSULE_WITH=`: comma-separated default integrations.
-- `AGENT_CAPSULE_TOOLS=`: comma-separated tools built into the image: `gh`, `glab`, `hurl`, `jq`,
-  `kubernetes`, `sops`, `talos`, `task`, `yq`. A change rebuilds the image once.
+- `AGENT_CAPSULE_TOOLS=`: comma-separated tools built into the image, from the
+  [tools table](../README.md#tools-and-integrations). A change rebuilds the image once.
 - `AGENT_CAPSULE_IMAGE=agent-capsule-dev`: image name, tagged with the agent's name; a
   full tagged reference is one image that every agent shares.
 - `AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=7`: days between full refreshes; `0` disables
   refreshes based on age.
-- `AGENT_CAPSULE_PRUNE=1`: prune superseded capsule images after a build.
 - `AGENT_CAPSULE_NODE_TAG=trixie-slim`: Node base image tag.
 - `AGENT_CAPSULE_GO_TAG=trixie`: Go toolchain image tag.
-- `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile.
-  `entrypoint.sh` and `plugins/worklog/` must sit beside it.
-- `AGENT_CAPSULE_*_VERSION=`: optional tool pins listed under
+- `AGENT_CAPSULE_DOCKERFILE=`: explicit path to the installed Dockerfile. Its directory is
+  the build context, so `entrypoint.sh`, `install-release.sh` and `plugins/worklog/` must sit
+  beside it.
+- `AGENT_CAPSULE_*_VERSION=`: optional tool pins, which `agent-capsule --versions` lists. See
   [Tool versions and upgrades](#tool-versions-and-upgrades).
 
 Sessions and runtime limits:
@@ -57,14 +57,9 @@ Shared state and mounts:
 
 - `AGENT_CAPSULE_SHARED_RULES=$AGENT_CAPSULE_HOME/CLAUDE.md`: global rules file. Only
   the default is created when missing; any other path must exist.
-- `AGENT_CAPSULE_SHARED_RULES_ENABLED=1`: set to `0` to disable global rules.
-- `AGENT_CAPSULE_SHARED_RULES_READONLY=1`: set to `0` for a writable rules mount.
 - `AGENT_CAPSULE_WORKLOG_PROCEDURE=$AGENT_CAPSULE_HOME/log-work.md`: worklog
   procedure. The default file is used only when it exists; a path set here must
   exist.
-- `AGENT_CAPSULE_SHARED_MEMORY_ENABLED=1`: set to `0` to disable Claude project
-  memory sharing.
-- `AGENT_CAPSULE_SHARED_MEMORY_READONLY=0`: set to `1` for read-only shared memory.
 - `AGENT_CAPSULE_SHARE_AUTH=1`: set to `0` to stop sharing the selected credentials
   file across sessions.
 - `AGENT_CAPSULE_VAULT=`: the host vault directory that `vault` mounts.
@@ -80,13 +75,13 @@ Shared state and mounts:
 ## Tool versions and upgrades
 
 Every bundled tool tracks its latest release by default, except the explain-diff
-skill, which is pinned to a gist revision. No version updates are required in
-agent-capsule itself.
+skill, which is pinned to a gist revision, and jq and age, which follow Debian and cannot
+be pinned. No version updates are required in agent-capsule itself.
 
 Because "latest" is only true as of a full refresh, the image records when it last
 pulled the base image and bypassed the layer cache. It repeats that refresh after
-seven days. Cached agent or integration changes preserve the earlier refresh time,
-so changing the selection cannot postpone an overdue update. Change the window or
+seven days. A cached rebuild, such as after a tool list or version pin change, keeps the
+earlier refresh time, so such a change cannot postpone an overdue update. Change the window or
 switch it off:
 
 ```sh
@@ -104,31 +99,12 @@ agent-capsule --build .
 ```
 
 The variable must stay set on later runs, or the tool goes back to tracking
-latest. The available variables are:
-
-```text
-AGENT_CAPSULE_CLAUDE_CODE_VERSION
-AGENT_CAPSULE_CODEX_VERSION
-AGENT_CAPSULE_OPENCODE_VERSION
-AGENT_CAPSULE_ANYDOC_VERSION
-AGENT_CAPSULE_MCPVAULT_VERSION
-AGENT_CAPSULE_SUPERPOWERS_VERSION
-AGENT_CAPSULE_GOLANGCI_LINT_VERSION
-AGENT_CAPSULE_KUBECTL_VERSION
-AGENT_CAPSULE_HELM_VERSION
-AGENT_CAPSULE_TALOSCTL_VERSION
-AGENT_CAPSULE_GH_VERSION
-AGENT_CAPSULE_GLAB_VERSION
-AGENT_CAPSULE_YQ_VERSION
-AGENT_CAPSULE_TASK_VERSION
-AGENT_CAPSULE_SOPS_VERSION
-AGENT_CAPSULE_HURL_VERSION
-```
+latest. `agent-capsule --versions` lists every pin with the variable that sets it, and
+prints `latest` for everything unpinned.
 
 Superpowers, golangci-lint, kubectl, Helm, talosctl, gh, glab, yq, Task, and sops use Git tags,
-including the leading `v`. jq and age are the base image's Debian packages and cannot be pinned.
+including the leading `v`.
 Hurl tags carry no `v`, so its pin is a plain version such as `8.1.0`.
-`agent-capsule --versions` prints `latest` for everything unpinned.
 The default base tags are the floating `node:trixie-slim` and `golang:trixie` tags.
 Set `AGENT_CAPSULE_NODE_TAG` or `AGENT_CAPSULE_GO_TAG` to override them.
 
@@ -144,7 +120,6 @@ CLAUDE.md                global rules mounted into every session, for every agen
 log-work.md              worklog procedure, when you write one
 skills/<name>/           your own skills, mounted into every session for every agent
 plugins/claude/<name>/   your own Claude Code plugins, loaded with --plugin-dir
-build/                   image build context
 ```
 
 Session names may contain letters, digits, dots, underscores, and hyphens, are 1 to
