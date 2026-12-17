@@ -131,22 +131,22 @@ the container. The repository's common Git directory is mounted at its host path
 it is outside the selected worktree. `/workspace` remains a second project mount for
 existing scripts, but worktree commands should run from the default working directory.
 
-### Pruning idle sessions
+### Pruning sessions
 
 Session homes are never removed automatically, and each one keeps its own Go and npm
 caches. Prune the ones you no longer use:
 
 ```sh
+agent-capsule --prune                     # list every session not running, then ask to remove them all
 agent-capsule --prune-caches              # list caches of sessions idle 30+ days
 agent-capsule --prune-caches=7 --yes      # remove them, threshold 7 days
-agent-capsule --prune-sessions --yes      # remove whole idle session homes
 ```
 
-- Without `--yes`, nothing is removed.
-- `--prune-caches` removes `.cache`, `.npm` and `go/pkg`. Transcripts, settings and
-  `go/bin` stay, so the session can still be resumed.
-- `--prune-sessions` removes the whole `homes/<session>/`.
-- A session is idle when nothing in its home changed in that many days.
+- `--prune` ignores age and removes whole session homes, transcripts included, once you answer `y`, or at once
+  with `--yes`. A session still waiting for its image build is not running yet, so it is listed too.
+- `--prune-caches` covers sessions where nothing changed in that many days, and only lists them until you add
+  `--yes`. It removes `.cache`, `.npm` and `go/pkg`. Transcripts, settings and `go/bin` stay, so the session can
+  still be resumed.
 - The prune flags cover every session, so they take no `--session` or project path.
 - Sessions with a running container are skipped. If `podman ps` fails, nothing is
   removed.

@@ -48,7 +48,7 @@ agent-capsule ~/code/core     # terminal 2: the usual login, same project, at th
   such as `agent-capsule-work`, or each one rebuilds the other's image.
 - `AGENT_CAPSULE_GH_USER` picks the host `gh` account whose token `github` hands over.
   Unset, it is `gh`'s active account.
-- `capsule-work --prune-sessions` prunes that profile only.
+- `capsule-work --prune` prunes that profile only.
 
 Limits:
 

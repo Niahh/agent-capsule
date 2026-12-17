@@ -16,6 +16,8 @@
 - The image is built in place from the Dockerfile's directory, which now also needs
   `install-release.sh`. Copy it there if you installed by hand or set `AGENT_CAPSULE_DOCKERFILE`.
   `~/.agent-capsule/build/` is no longer used; delete it.
+- `--prune-sessions` is gone. `--prune` lists every session that is not running, whatever its age, and removes
+  them all once you confirm. `--prune-caches` still frees space by age and keeps the transcripts.
 - `agent-capsule --versions` ends each line with the variable that sets the pin.
 - `make install` no longer checks whether shell completion is active. If Tab does not complete
   `agent-capsule`, follow [Shell completion](shell-completion.md).

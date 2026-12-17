@@ -104,7 +104,7 @@ _agent_capsule() {
       _agent_capsule_comma_list "$cur" "$(_agent_capsule_extras "$agent")"
       return 0
       ;;
-    --prune-caches | --prune-sessions)
+    --prune-caches)
       # DAYS after =, nothing to offer; a flag may still follow.
       [[ "$cur" == -* ]] || return 0
       ;;
