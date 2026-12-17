@@ -21,10 +21,9 @@
 #   --shared-memory-ro     mount Claude project memory read-only
 #   --no-shared-memory     disable Claude project memory
 #   --build                rebuild the image from scratch
+#   --prune                list every session not running, then ask to remove them all
 #   --prune-caches[=DAYS]  list caches of sessions idle 30+ days, or DAYS
-#   --prune-sessions[=DAYS]
-#                          list whole sessions idle 30+ days, or DAYS
-#   --yes                  remove what a prune flag lists
+#   --yes                  remove what a prune flag lists, without asking
 #   --versions             print each tool pin and the variable that sets it
 #   --version              print the launcher version
 #   -h, --help             show this help
@@ -336,7 +335,7 @@ ensure_session_agent_marker() {
     echo "Rerun with --agent $owner, or pick another --session." >&2
     exit 1
   fi
-  # Its mtime is the last launch, which --prune-caches and --prune-sessions read.
+  # Its mtime is the last launch, which --prune-caches reads.
   touch "$marker"
 }
 
@@ -432,8 +431,65 @@ human_size() { # KiB
   }'
 }
 
-prune_session_homes() {
-  local what="sessions"
+# A running session may be idle on disk, so without this list nothing is safe to remove.
+running_sessions() {
+  podman ps --filter label=ai.session --format '{{index .Labels "ai.session"}}' 2>/dev/null || {
+    echo "Cannot list running capsules with podman; nothing was removed." >&2
+    return 1
+  }
+}
+
+prune_stopped_sessions() {
+  local total=0
+  local failed=0
+  local answer=""
+  local running home name size
+  local -a homes=()
+
+  running="$(running_sessions)" || exit 1
+  echo ">> Prune   : sessions not running (size, name)"
+  for home in "$STATE_DIR/homes"/*; do
+    [[ -d "$home" && ! -L "$home" ]] || continue
+    name="${home##*/}"
+    ! grep -qxF -- "$name" <<<"$running" || continue
+    # du fails on an unreadable entry, and its partial sum is still worth showing.
+    size="$(du -sk "$home" | awk '{ print $1 }')" || true
+    printf '   %7s  %s\n' "$(human_size "$size")" "$name"
+    homes+=("$home")
+    total=$((total + size))
+  done
+  if [[ "${#homes[@]}" -eq 0 ]]; then
+    echo ">> Total   : nothing to prune"
+    return
+  fi
+  echo ">> Total   : $(human_size "$total") in ${#homes[@]} session(s)"
+
+  if [[ "$PRUNE_YES" == "0" ]]; then
+    # Without an answer, as when stdin is closed, nothing is removed.
+    read -rp "Remove them all, transcripts included? [y/N] " answer || true
+    [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]] || {
+      echo "Nothing removed."
+      return
+    }
+  fi
+
+  # A listed session may have started while the question was open.
+  running="$(running_sessions)" || exit 1
+  for home in "${homes[@]}"; do
+    name="${home##*/}"
+    if grep -qxF -- "$name" <<<"$running"; then
+      echo ">> Skip    : $name (running)"
+    elif remove_tree "$home"; then
+      echo ">> Removed : $name"
+    else
+      echo "Could not remove $home." >&2
+      failed=1
+    fi
+  done
+  [[ "$failed" == "0" ]] || exit 1
+}
+
+prune_caches() {
   local mode="dry run"
   local count=0
   local total=0
@@ -441,17 +497,11 @@ prune_session_homes() {
   local running now home name idle_days size path ok
   local -a targets
 
-  [[ "$PRUNE_TARGET" == "caches" ]] && what="caches of sessions"
   [[ "$PRUNE_YES" == "1" ]] && mode="removing"
 
-  # A running session may be idle on disk, so without this list nothing is safe.
-  if ! running="$(podman ps --filter label=ai.session \
-    --format '{{index .Labels "ai.session"}}' 2>/dev/null)"; then
-    echo "Cannot list running capsules with podman; nothing was removed." >&2
-    exit 1
-  fi
+  running="$(running_sessions)" || exit 1
 
-  echo ">> Prune   : $what idle $PRUNE_DAYS+ days ($mode)"
+  echo ">> Prune   : caches of sessions idle $PRUNE_DAYS+ days ($mode)"
   now="$(date +%s)"
   for home in "$STATE_DIR/homes"/*; do
     [[ -d "$home" && ! -L "$home" ]] || continue
@@ -465,16 +515,13 @@ prune_session_homes() {
       continue
     fi
 
-    targets=("$home")
-    if [[ "$PRUNE_TARGET" == "caches" ]]; then
-      targets=()
-      for path in "${PRUNE_CACHE_PATHS[@]}"; do
-        # A symlinked go/ would lead go/pkg out of the home.
-        [[ "$path" != */* || ! -L "$home/${path%/*}" ]] || continue
-        [[ -e "$home/$path" || -L "$home/$path" ]] && targets+=("$home/$path")
-      done
-      [[ "${#targets[@]}" -gt 0 ]] || continue
-    fi
+    targets=()
+    for path in "${PRUNE_CACHE_PATHS[@]}"; do
+      # A symlinked go/ would lead go/pkg out of the home.
+      [[ "$path" != */* || ! -L "$home/${path%/*}" ]] || continue
+      [[ -e "$home/$path" || -L "$home/$path" ]] && targets+=("$home/$path")
+    done
+    [[ "${#targets[@]}" -gt 0 ]] || continue
 
     # du fails on an unreadable entry, and its partial sum is still worth showing.
     size="$(du -sk "${targets[@]}" | awk '{ sum += $1 } END { print sum + 0 }')" || true
@@ -650,13 +697,12 @@ while [[ "${1:-}" == -* ]]; do
       VAULT_SHORTCUT=on
       shift
       ;;
-    --prune-caches | --prune-caches=* | --prune-sessions | --prune-sessions=*)
+    --prune | --prune-caches | --prune-caches=*)
       [[ -z "$PRUNE_TARGET" ]] || {
-        echo "Use either --prune-caches or --prune-sessions, not both." >&2
+        echo "Use either --prune or --prune-caches, not both." >&2
         exit 1
       }
       PRUNE_TARGET="${1%%=*}"
-      PRUNE_TARGET="${PRUNE_TARGET#--prune-}"
       [[ "$1" != *=* ]] || PRUNE_DAYS="${1#*=}"
       [[ "$PRUNE_DAYS" =~ ^[0-9]{1,5}$ ]] || {
         echo "Invalid prune age: '$PRUNE_DAYS'. Use a whole number of days, up to 99999." >&2
@@ -702,14 +748,18 @@ done
 if [[ -n "$PRUNE_TARGET" ]]; then
   # Pruning covers every session, so a session or project here would be ignored.
   if [[ "$SESSION_EXPLICIT" == "1" || "$ARGS_ONLY" == "1" || "$#" -gt 0 ]]; then
-    echo "--prune-$PRUNE_TARGET covers every session; drop --session and project arguments." >&2
+    echo "$PRUNE_TARGET covers every session; drop --session and project arguments." >&2
     exit 1
   fi
-  prune_session_homes
+  if [[ "$PRUNE_TARGET" == "--prune" ]]; then
+    prune_stopped_sessions
+  else
+    prune_caches
+  fi
   exit 0
 fi
 if [[ "$PRUNE_YES" == "1" ]]; then
-  echo "--yes applies only to --prune-caches or --prune-sessions." >&2
+  echo "--yes applies only to --prune or --prune-caches." >&2
   exit 1
 fi
 

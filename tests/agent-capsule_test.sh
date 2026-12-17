@@ -491,7 +491,7 @@ run_capsule --help
 assert_contains "$OUTPUT" 'Usage:'
 assert_contains "$OUTPUT" '--versions'
 assert_contains "$OUTPUT" '--shared-rules PATH'
-assert_contains "$OUTPUT" '--prune-sessions[=DAYS]'
+assert_contains "$OUTPUT" '--prune-caches[=DAYS]'
 assert_contains "$OUTPUT" 'explain-diff'
 assert_contains "$OUTPUT" 'worklog'
 assert_contains "$OUTPUT" 'AGENT_CAPSULE_TOOLS'
@@ -1615,28 +1615,18 @@ run_capsule --shell --session prune-no-build "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 assert_not_contains "$PODMAN_LOG" 'CALL=rmi'
 
-# Pruning covers session homes only: your skills and plugins stay, however old.
-new_case prune-keeps-user-extras
+# --yes skips the question.
+new_case prune-yes
 make_session_home idle-home 40
-mkdir -p "$CAPSULE_HOME/skills/my-skill" "$CAPSULE_HOME/plugins/claude/my-plugin"
-touch "$CAPSULE_HOME/skills/my-skill/SKILL.md"
-find "$CAPSULE_HOME/skills" "$CAPSULE_HOME/plugins" -exec touch -t "$(days_ago_stamp 40)" {} +
-run_capsule --prune-sessions --yes
-[[ ! -e "$CAPSULE_HOME/homes/idle-home" ]] || fail "the idle home survived"
-[[ -f "$CAPSULE_HOME/skills/my-skill/SKILL.md" && -d "$CAPSULE_HOME/plugins/claude/my-plugin" ]] ||
-  fail "prune removed your skills or plugins"
+run_capsule --prune --yes
+[[ ! -e "$CAPSULE_HOME/homes/idle-home" ]] || fail "--prune --yes kept a session"
 
-# Removing caches rewrites directory times, which must not make an idle home look used.
-new_case prune-dir-times-ignored
-make_session_home idle-home 40
-run_capsule --prune-caches --yes
-run_capsule --prune-sessions
-assert_contains "$OUTPUT" 'idle-home'
-
-# Without --yes, prune only reports. Homes with nothing to free are not listed.
+# Without --yes, --prune-caches only reports. Homes with nothing to free are not listed.
 new_case prune-caches-dry-run-then-yes
 make_session_home idle-home 40
 make_session_home recent-home 1
+make_session_home running-home 40
+printf '%s\n' running-home > "$CASE_DIR/running"
 mkdir -p "$CAPSULE_HOME/homes/no-caches"
 printf 'claude\n' > "$CAPSULE_HOME/homes/no-caches/.agent"
 find "$CAPSULE_HOME/homes/no-caches" -maxdepth 1 -exec touch -t "$(days_ago_stamp 40)" {} +
@@ -1650,7 +1640,7 @@ assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 # Pruning caches keeps what does not rebuild itself: transcripts, settings and
 # tools the session installed.
-run_capsule --prune-caches --yes
+PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune-caches --yes
 idle_home="$CAPSULE_HOME/homes/idle-home"
 for removed in .cache .npm go/pkg; do
   [[ ! -e "$idle_home/$removed" ]] || fail "$removed survived --prune-caches"
@@ -1658,36 +1648,15 @@ done
 for kept in .agent .claude.json .claude/projects/p/s.jsonl go/bin/tool; do
   [[ -e "$idle_home/$kept" ]] || fail "--prune-caches removed $kept"
 done
-[[ -d "$CAPSULE_HOME/homes/recent-home/.cache" ]] || fail "--prune-caches touched a recent home"
-
-# Whole homes go, except recent, running and symlinked ones. State outside homes/
-# is never a candidate.
-new_case prune-sessions-skips
-make_session_home idle-home 40
-make_session_home recent-home 1
-make_session_home running-home 40
-outside_home="$CASE_DIR/outside-home"
-mkdir -p "$outside_home"
-printf 'claude\n' > "$outside_home/.agent"
-find "$outside_home" -maxdepth 1 -exec touch -t "$(days_ago_stamp 40)" {} +
-ln -s "$outside_home" "$CAPSULE_HOME/homes/linked-home"
-touch -h -t "$(days_ago_stamp 40)" "$CAPSULE_HOME/homes/linked-home"
-mkdir -p "$CAPSULE_HOME/auth-home/claude" "$CAPSULE_HOME/project-memory/abc"
-touch "$CAPSULE_HOME/auth-home/claude/.credentials.json" "$CAPSULE_HOME/project-memory/abc/MEMORY.md"
-printf '%s\n' running-home > "$CASE_DIR/running"
-PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune-sessions --yes
-[[ ! -e "$CAPSULE_HOME/homes/idle-home" ]] || fail "idle home survived --prune-sessions"
-for kept in homes/recent-home homes/running-home homes/linked-home \
-  auth-home/claude/.credentials.json project-memory/abc/MEMORY.md; do
-  [[ -e "$CAPSULE_HOME/$kept" ]] || fail "--prune-sessions removed $kept"
+for kept in recent-home running-home; do
+  [[ -d "$CAPSULE_HOME/homes/$kept/.cache" ]] || fail "--prune-caches touched $kept"
 done
-[[ -f "$outside_home/.agent" ]] || fail "--prune-sessions followed a symlinked home"
 
 # A write below the top level still counts as use.
 new_case prune-deep-write
 make_session_home deep-write 40
 touch "$CAPSULE_HOME/homes/deep-write/.claude/projects/p/s.jsonl"
-run_capsule --prune-sessions
+run_capsule --prune-caches
 assert_not_contains "$OUTPUT" 'deep-write'
 
 # A symlinked go/ must not lead --prune-caches out of the home.
@@ -1707,22 +1676,64 @@ run_capsule --prune-caches --yes
 
 new_case prune-days-threshold
 make_session_home ten-days 10
-run_capsule --prune-sessions
+run_capsule --prune-caches
 assert_not_contains "$OUTPUT" 'ten-days'
-run_capsule --prune-sessions=7
+run_capsule --prune-caches=7
 assert_contains "$OUTPUT" 'ten-days'
-[[ -d "$CAPSULE_HOME/homes/ten-days" ]] || fail "dry run removed a home"
+
+# --prune lists every session that is not running, whatever its age, and only a yes removes them.
+# Symlinked homes and state outside homes/ are never candidates.
+new_case prune-asks
+make_session_home idle-home 40
+make_session_home recent-home 0
+make_session_home running-home 40
+outside_home="$CASE_DIR/outside-home"
+mkdir -p "$outside_home" "$CAPSULE_HOME/auth-home/claude" "$CAPSULE_HOME/project-memory/abc"
+touch "$outside_home/.agent" "$CAPSULE_HOME/auth-home/claude/.credentials.json" \
+  "$CAPSULE_HOME/project-memory/abc/MEMORY.md"
+ln -s "$outside_home" "$CAPSULE_HOME/homes/linked-home"
+printf '%s\n' running-home > "$CASE_DIR/running"
+for answer in '' n; do
+  PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune <<<"$answer"
+  assert_contains "$OUTPUT" 'idle-home'
+  assert_contains "$OUTPUT" 'recent-home'
+  assert_not_contains "$OUTPUT" 'running-home'
+  assert_contains "$OUTPUT" 'Nothing removed.'
+  [[ -d "$CAPSULE_HOME/homes/idle-home" ]] || fail "--prune removed a home on the answer '$answer'"
+done
+PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune <<<y
+for removed in idle-home recent-home; do
+  [[ ! -e "$CAPSULE_HOME/homes/$removed" ]] || fail "$removed survived --prune"
+done
+for kept in homes/running-home homes/linked-home/.agent auth-home/claude/.credentials.json \
+  project-memory/abc/MEMORY.md; do
+  [[ -e "$CAPSULE_HOME/$kept" ]] || fail "--prune removed $kept"
+done
+
+# A session started while the question is open is kept.
+new_case prune-started-while-asking
+make_session_home idle-home 40
+make_session_home started-home 40
+PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune < <(
+  for ((i = 0; i < 100; i++)); do
+    ! grep -qF '>> Total' "$OUTPUT" 2>/dev/null || break
+    sleep 0.1
+  done
+  printf '%s\n' started-home > "$CASE_DIR/running"
+  echo y
+)
+[[ "$(ls "$CAPSULE_HOME/homes")" == started-home ]] || fail "--prune did not keep only the session started meanwhile"
 
 # Without podman's answer nothing proves a home is not in use, so prune stops.
 new_case prune-needs-podman-ps
 make_session_home idle-home 40
-PODMAN_PS_FAIL=1 run_capsule_fails --prune-sessions --yes
+PODMAN_PS_FAIL=1 run_capsule_fails --prune --yes
 [[ -d "$CAPSULE_HOME/homes/idle-home" ]] || fail "prune removed a home without checking podman"
 
 new_case prune-bad-args
-for prune_args in '--prune-caches=soon' '--prune-sessions=-1' '--yes' \
-  '--prune-caches --prune-sessions' '--prune-sessions=100000' \
-  '--prune-sessions --session x' '--prune-sessions .' '--prune-sessions --'; do
+for prune_args in '--prune-caches=soon' '--prune-caches=-1' '--yes' \
+  '--prune --prune-caches' '--prune-caches=100000' \
+  '--prune --session x' '--prune .' '--prune --'; do
   # shellcheck disable=SC2086
   run_capsule_fails $prune_args
   assert_not_contains "$OUTPUT" 'Unknown option'
