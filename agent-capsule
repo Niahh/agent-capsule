@@ -1250,9 +1250,8 @@ acquire_build_lock "$LOCK_ROOT/image.lock"
 # time cannot represent that: a cached build after a tool list change makes a new image without
 # refreshing upstream tools, and Podman exposes .Created as an ISO 8601 string.
 image_labels='{{ index .Labels "io.agent-capsule.bundle" }} {{ index .Labels "io.agent-capsule.refreshed-at" }}'
-image_labels+=' {{ index .Labels "io.agent-capsule.agent" }}'
 IMAGE_STATE="$(podman image inspect --format "$image_labels" "$IMAGE_REF" 2>/dev/null || true)"
-read -r IMAGE_BUNDLE_HASH REFRESHED_AT IMAGE_AGENT _ <<<"$IMAGE_STATE"
+read -r IMAGE_BUNDLE_HASH REFRESHED_AT _ <<<"$IMAGE_STATE"
 
 # Missing or legacy metadata gets one full refresh even when age checks are
 # disabled. The resulting label makes later AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=0
@@ -1267,10 +1266,7 @@ elif ((MAX_IMAGE_AGE_DAYS > 0 && now - REFRESHED_AT > MAX_IMAGE_AGE_DAYS * 86400
   build_note+="; over $MAX_IMAGE_AGE_DAYS days old, refreshing"
 fi
 
-# A login only needs the agent CLI, so any image of this agent will do; refreshes wait.
-if [[ "$AUTH_LOGIN" == "1" && "$FORCE_BUILD" != "1" && "$IMAGE_AGENT" == "$AGENT" ]]; then
-  :
-elif [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
+if [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
   BUILD_REFRESH_ARGS=()
   # An unpinned install produces the same RUN string every time, so a refresh
   # has to bypass the layer cache or it reinstalls what is already there.
@@ -1284,7 +1280,6 @@ elif [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
     "${BUILD_ARGS[@]}" \
     --label "io.agent-capsule.bundle=$HASH" \
     --label "io.agent-capsule.refreshed-at=$REFRESHED_AT" \
-    --label "io.agent-capsule.agent=$AGENT" \
     --label "io.agent-capsule.tools=${TOOLS:-none}" \
     -f "$DOCKERFILE_SRC" \
     -t "$IMAGE_REF" "$BUILD_CONTEXT_DIR"

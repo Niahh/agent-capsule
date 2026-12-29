@@ -40,7 +40,6 @@ printf 'CALL=%s\n' "${1:-}" >> "$PODMAN_LOG"
 previous=""
 bundle_hash=""
 refreshed_at=""
-agent=""
 image_ref=""
 for arg in "$@"; do
   printf 'ARG=%s\n' "$arg" >> "$PODMAN_LOG"
@@ -49,9 +48,6 @@ for arg in "$@"; do
   fi
   if [[ "$previous" == "--label" && "$arg" == io.agent-capsule.refreshed-at=* ]]; then
     refreshed_at="${arg#*=}"
-  fi
-  if [[ "$previous" == "--label" && "$arg" == io.agent-capsule.agent=* ]]; then
-    agent="${arg#*=}"
   fi
   if [[ "$previous" == "-t" ]]; then
     image_ref="$arg"
@@ -68,8 +64,8 @@ if [[ "${1:-}" == "image" && "${2:-}" == "inspect" ]]; then
     exit 0
   fi
   awk -F '\t' -v image="$image_ref" '
-    $1 == image { hash = $2; refreshed = $3; agent = $4 }
-    END { if (hash != "") print hash " " refreshed " " agent }
+    $1 == image { hash = $2; refreshed = $3 }
+    END { if (hash != "") print hash " " refreshed }
   ' "$PODMAN_IMAGE_STATE"
   exit 0
 fi
@@ -95,8 +91,7 @@ fi
 
 if [[ "${1:-}" == "build" && -n "$image_ref" && -n "$bundle_hash" ]]; then
   sleep "${PODMAN_BUILD_DELAY:-0}"
-  printf '%s\t%s\t%s\t%s\n' "$image_ref" "$bundle_hash" \
-    "${PODMAN_BUILD_EPOCH:-$refreshed_at}" "$agent" >> "$PODMAN_IMAGE_STATE"
+  printf '%s\t%s\t%s\n' "$image_ref" "$bundle_hash" "${PODMAN_BUILD_EPOCH:-$refreshed_at}" >> "$PODMAN_IMAGE_STATE"
 fi
 
 exit 0
@@ -605,7 +600,6 @@ assert_arg_after "$PODMAN_LOG" -t agent-capsule-dev:claude
 run_capsule --agent codex --shell --session tag-codex "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" -t agent-capsule-dev:codex
 assert_arg_after "$PODMAN_LOG" --build-arg 'AGENT=codex'
-assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.agent=codex'
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_AGENT=codex'
 run_capsule --agent claude --shell --session tag-claude "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
@@ -718,17 +712,6 @@ assert_arg_after "$PODMAN_LOG" -e 'AGENT_CAPSULE_WITH='
 assert_not_contains "$PODMAN_LOG" 'OPENCODE_CONFIG_CONTENT='
 assert_not_contains "$PODMAN_LOG" '/opt/superpowers/source'
 assert_contains "$OUTPUT" '>> Extras  : none'
-
-# --auth-login only needs the agent CLI, so any image of that agent will do, even one
-# built with other tools or due a refresh: a rebuild would only cost the next run one.
-new_case auth-login-reuses-image
-PODMAN_BUILD_EPOCH=1000000000 AGENT_CAPSULE_TOOLS=gh run_capsule --shell --session auth-reuse "$ROOT_DIR"
-run_capsule --auth-login --shell
-assert_not_contains "$PODMAN_LOG" 'CALL=build'
-assert_arg_after "$PODMAN_LOG" -e 'AGENT_CAPSULE_WITH='
-# Another agent's image will not do.
-run_capsule --agent codex --auth-login --shell
-assert_contains "$PODMAN_LOG" 'CALL=build'
 
 # The image holds the agent and the user's tools. --with only changes the run,
 # so a run with other integrations reuses the image.
