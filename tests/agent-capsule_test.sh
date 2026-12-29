@@ -793,7 +793,7 @@ PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_offtoken \
   run_capsule --shell --session gh-off "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_GH=0'
 [[ ! -s "$GH_LOG" ]] || fail "host gh was called without --with github"
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/keys'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 assert_not_contains "$PODMAN_LOG" 'GIT_CONFIG_'
 assert_not_contains "$PODMAN_LOG" 'GH_TOKEN'
 
@@ -806,7 +806,7 @@ assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_GH=1'
 assert_not_contains "$PODMAN_LOG" 'gho_secret123'
 assert_not_contains "$OUTPUT" 'plain text'
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_KEYS_DIR=/run/agent-capsule/keys'
-keys_dir="$(mount_source /run/agent-capsule/keys)"
+keys_dir="$(mount_source /run/agent-capsule)/keys"
 [[ "$keys_dir" == "$XDG_DIR/"* ]] || fail "keys dir is outside the runtime dir: $keys_dir"
 [[ "$(<"$keys_dir/GH_TOKEN")" == gho_secret123 ]] || fail "the token file does not hold the host token"
 [[ "$(file_mode "$keys_dir")" == 700 ]] || fail "keys dir is not private"
@@ -823,14 +823,14 @@ PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN='' \
   AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-logged-out "$ROOT_DIR"
 assert_contains "$OUTPUT" 'gh auth login'
 assert_contains "$PODMAN_LOG" 'CALL=run'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/keys'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # AGENT_CAPSULE_GH_USER picks the host account, so a profile can hand over its own.
 new_case github-account
 PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_alice FAKE_GH_USER=alice AGENT_CAPSULE_GH_USER=alice \
   AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-account "$ROOT_DIR"
 assert_contains "$GH_LOG" 'auth token --hostname github.com --user alice'
-[[ "$(<"$(mount_source /run/agent-capsule/keys)/GH_TOKEN")" == gho_alice ]] || fail "alice's token was not handed over"
+[[ "$(<"$(mount_source /run/agent-capsule)/keys/GH_TOKEN")" == gho_alice ]] || fail "alice's token was not handed over"
 assert_contains "$OUTPUT" '>> GitHub  : host gh login for alice'
 # Unset, gh answers for its active account.
 : > "$GH_LOG"
@@ -842,7 +842,7 @@ assert_contains "$GH_LOG" 'auth token --hostname github.com'
 PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_alice FAKE_GH_USER=alice AGENT_CAPSULE_GH_USER=bob \
   AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-account "$ROOT_DIR"
 assert_contains "$OUTPUT" '>> GitHub  : no gh login for bob on the host.'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/keys'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # A host gh without a keyring keeps its token in plain text, which defeats the point.
 new_case github-plain-text-token
@@ -871,7 +871,7 @@ done
 # Without a private CA the capsule gets no CA mount and no CA variable.
 new_case ca-off
 run_capsule --shell --session ca-off "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/ca'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
 
 # A configured CA file alone exposes nothing, so it is safe to export from a shell
@@ -881,7 +881,7 @@ printf -- '-----BEGIN CERTIFICATE-----\nMIIBcapsuleRootOne\n-----END CERTIFICATE
 for configured_ca in "$CASE_DIR/corp.pem" "$CASE_DIR/missing.pem"; do
   AGENT_CAPSULE_CA_CERTS="$configured_ca" run_capsule --shell --session ca-configured "$ROOT_DIR"
   assert_contains "$PODMAN_LOG" 'CALL=run'
-  assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/ca'
+  assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
   assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
 done
 
@@ -904,7 +904,7 @@ AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --with ca --shell --sess
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
 assert_not_contains "$PODMAN_LOG" 'MIIBcapsuleRoot'
 assert_contains "$OUTPUT" '2 certificates'
-ca_dir="$(mount_source /run/agent-capsule/ca)"
+ca_dir="$(mount_source /run/agent-capsule)/ca"
 [[ "$ca_dir" == "$XDG_DIR/"* ]] || fail "CA dir is outside the runtime dir: $ca_dir"
 expected_ca="$(printf -- '%s\n' '-----BEGIN CERTIFICATE-----' MIIBcapsuleRootOne \
   '-----END CERTIFICATE-----' '-----BEGIN CERTIFICATE-----' MIIBcapsuleRootTwo \
@@ -958,7 +958,7 @@ PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_TOKEN=glpat-offtoken \
   run_capsule --shell --session glab-off "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" --build-arg 'TOOL_GLAB=0'
 [[ ! -s "$GLAB_LOG" ]] || fail "host glab was called without --with gitlab"
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/glab'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 assert_not_contains "$PODMAN_LOG" 'GITLAB_'
 assert_not_contains "$PODMAN_LOG" 'GLAB_CONFIG_DIR'
 assert_not_contains "$PODMAN_LOG" 'GIT_CONFIG_'
@@ -977,7 +977,7 @@ assert_not_contains "$OUTPUT" 'plain text'
 assert_contains "$PODMAN_LOG" 'ARG=GLAB_CONFIG_DIR=/run/agent-capsule/glab'
 assert_not_contains "$PODMAN_LOG" 'GITLAB_TOKEN'
 assert_contains "$PODMAN_LOG" 'ARG=GITLAB_HOST=gitlab.com'
-glab_dir="$(mount_source /run/agent-capsule/glab)"
+glab_dir="$(mount_source /run/agent-capsule)/glab"
 [[ "$glab_dir" == "$XDG_DIR/"* ]] || fail "glab dir is outside the runtime dir: $glab_dir"
 expected_glab_config="$(printf '%s\n' 'hosts:' '    gitlab.com:' "        token: 'glpat-secret123'")"
 [[ "$(<"$glab_dir/config.yml")" == "$expected_glab_config" ]] ||
@@ -992,7 +992,7 @@ PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_HOST=gitlab.corp.example FAKE_GLAB_TOKEN=g
   AGENT_CAPSULE_GITLAB_HOST=gitlab.corp.example \
   AGENT_CAPSULE_TOOLS=glab run_capsule --with gitlab --shell --session glab-corp "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=GITLAB_HOST=gitlab.corp.example'
-glab_dir="$(mount_source /run/agent-capsule/glab)"
+glab_dir="$(mount_source /run/agent-capsule)/glab"
 expected_glab_config="$(printf '%s\n' 'hosts:' '    gitlab.corp.example:' "        token: 'glpat-corp'")"
 [[ "$(<"$glab_dir/config.yml")" == "$expected_glab_config" ]] ||
   fail "the glab config does not bind the token to the instance: $(<"$glab_dir/config.yml")"
@@ -1011,7 +1011,7 @@ PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_TOKEN='' \
   AGENT_CAPSULE_TOOLS=glab run_capsule --with gitlab --shell --session glab-logged-out "$ROOT_DIR"
 assert_contains "$OUTPUT" 'glab auth login --hostname gitlab.com'
 assert_contains "$PODMAN_LOG" 'CALL=run'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/glab'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # An OAuth token expires within hours, and refreshing it in the capsule would log
 # the host out, so only a personal access token crosses over.
@@ -1020,7 +1020,7 @@ PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_TOKEN=oauth-access-token FAKE_GLAB_OAUTH=t
   AGENT_CAPSULE_TOOLS=glab run_capsule --with gitlab --shell --session glab-oauth "$ROOT_DIR"
 assert_contains "$OUTPUT" 'personal access token'
 assert_contains "$PODMAN_LOG" 'CALL=run'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/glab'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # A host glab without a keyring keeps its token in plain text.
 new_case gitlab-plain-text-token
@@ -1053,16 +1053,16 @@ for env_token in GITLAB_TOKEN GITLAB_ACCESS_TOKEN OAUTH_TOKEN; do
     PATH="$GLAB_FAKE_BIN:$PATH" AGENT_CAPSULE_TOOLS=glab \
       run_capsule --with gitlab --shell --session glab-env-token "$ROOT_DIR")
   assert_contains "$OUTPUT" 'glab auth login --hostname gitlab.com'
-  assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/glab'
+  assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 done
 GITLAB_TOKEN=glpat-from-env GLAB_IS_OAUTH2=false FAKE_GLAB_OAUTH=true PATH="$GLAB_FAKE_BIN:$PATH" \
   FAKE_GLAB_TOKEN=oauth-stored AGENT_CAPSULE_TOOLS=glab \
   run_capsule --with gitlab --shell --session glab-env-token "$ROOT_DIR"
 assert_contains "$OUTPUT" 'personal access token'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/glab'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 GITLAB_TOKEN=glpat-from-env PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_TOKEN=glpat-stored \
   AGENT_CAPSULE_TOOLS=glab run_capsule --with gitlab --shell --session glab-env-token "$ROOT_DIR"
-glab_dir="$(mount_source /run/agent-capsule/glab)"
+glab_dir="$(mount_source /run/agent-capsule)/glab"
 expected_glab_config="$(printf '%s\n' 'hosts:' '    gitlab.com:' "        token: 'glpat-stored'")"
 [[ "$(<"$glab_dir/config.yml")" == "$expected_glab_config" ]] ||
   fail "the host's GITLAB_TOKEN replaced the stored login: $(<"$glab_dir/config.yml")"
@@ -1140,7 +1140,7 @@ assert_not_contains "$PODMAN_LOG" 'ARG=OPENAI_API_KEY'
 assert_not_contains "$PODMAN_LOG" 'anthropic-secret'
 assert_not_contains "$PODMAN_LOG" 'openai-secret'
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_KEYS_DIR=/run/agent-capsule/keys'
-keys_dir="$(mount_source /run/agent-capsule/keys)"
+keys_dir="$(mount_source /run/agent-capsule)/keys"
 [[ "$keys_dir" == "$XDG_DIR/"* ]] || fail "keys dir is outside the runtime dir: $keys_dir"
 [[ "$(<"$keys_dir/ANTHROPIC_API_KEY")" == anthropic-secret ]] || fail "the Anthropic key was not handed over"
 [[ "$(<"$keys_dir/OPENAI_API_KEY")" == openai-secret ]] || fail "the OpenAI key was not handed over"
@@ -1149,10 +1149,10 @@ keys_dir="$(mount_source /run/agent-capsule/keys)"
 # Each agent gets only its own provider's key, and no key means no handoff at all.
 ANTHROPIC_API_KEY=anthropic-secret OPENAI_API_KEY=openai-secret \
   run_capsule --agent claude --shell --session claude-env "$ROOT_DIR"
-keys_dir="$(mount_source /run/agent-capsule/keys)"
+keys_dir="$(mount_source /run/agent-capsule)/keys"
 [[ -f "$keys_dir/ANTHROPIC_API_KEY" && ! -e "$keys_dir/OPENAI_API_KEY" ]] || fail "claude got the wrong keys"
 run_capsule --agent claude --shell --session claude-env "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule/keys'
+assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # The entrypoint moves each key into the environment and deletes its file first thing.
 new_case entrypoint-api-keys
@@ -1732,7 +1732,7 @@ mkdir -p "$work_home/auth-home/claude/.claude"
 printf 'work-token\n' > "$work_home/auth-home/claude/.claude/.credentials.json"
 ANTHROPIC_API_KEY=main-key run_capsule --shell "$ROOT_DIR"
 cp "$PODMAN_LOG" "$CASE_DIR/main.log"
-main_keys="$(mount_source /run/agent-capsule/keys)"
+main_keys="$(mount_source /run/agent-capsule)/keys"
 CAPSULE_HOME="$work_home" ANTHROPIC_API_KEY=work-key run_capsule --shell "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 for state in homes/ project-memory/ auth-home/claude/.claude/.credentials.json; do
@@ -1740,7 +1740,7 @@ for state in homes/ project-memory/ auth-home/claude/.claude/.credentials.json; 
 done
 assert_not_contains "$PODMAN_LOG" "ARG=$main_home/"
 assert_not_contains "$CASE_DIR/main.log" "ARG=$work_home/"
-[[ "$(mount_source /run/agent-capsule/keys)" != "$main_keys" ]] || fail "both profiles used one keys dir"
+[[ "$(mount_source /run/agent-capsule)/keys" != "$main_keys" ]] || fail "both profiles used one keys dir"
 main_name="$(awk '$0 == "ARG=--name" { getline; print }' "$CASE_DIR/main.log")"
 work_name="$(awk '$0 == "ARG=--name" { getline; print }' "$PODMAN_LOG")"
 [[ -n "$main_name" && "$main_name" != "$work_name" ]] || fail "both profiles used container name $main_name"

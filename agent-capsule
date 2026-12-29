@@ -1498,36 +1498,23 @@ fi
 # ----------------------------------------------------------------------------
 # In-memory handoff
 # ----------------------------------------------------------------------------
-# Key dirs of launches that died before their entrypoint ran, and the glab and CA dirs
-# of finished sessions. exec hands the launcher's PID to podman, so a live session
-# still holds the PID in its dir's name.
-for stale_dir in "$LOCK_ROOT"/keys-* "$LOCK_ROOT"/glab-* "$LOCK_ROOT"/ca-*; do
-  [[ -d "$stale_dir" ]] || continue
-  stale_pid="${stale_dir##*-}"
-  [[ "$stale_pid" =~ ^[0-9]+$ ]] || continue
-  kill -0 "$stale_pid" 2>/dev/null || rm -rf "$stale_dir"
+# Dirs of finished sessions, and of launches that died before podman ran. exec hands the
+# launcher's PID to podman, so a live session still holds the PID in its dir's name.
+for stale_dir in "$LOCK_ROOT"/*-*; do
+  kill -0 "${stale_dir##*-}" 2>/dev/null || rm -rf "$stale_dir"
 done
 
-# A fresh private dir in the runtime dir, mounted at /run/agent-capsule/NAME.
-HANDOFF_DIR=""
-handoff_dir() { # name
-  HANDOFF_DIR="$LOCK_ROOT/$1-$$"
-  rm -rf "$HANDOFF_DIR"
-  mkdir -m 700 "$HANDOFF_DIR"
-  add_mount "$HANDOFF_DIR" "/run/agent-capsule/$1"
-}
-
-# Secrets cross over as one file each in the keys dir, which the entrypoint moves into
-# the environment and deletes. Never -e: podman writes those values into the container
-# config on disk.
-KEYS_DIR=""
-handoff_key() { # name value
-  if [[ -z "$KEYS_DIR" ]]; then
-    handoff_dir keys
-    KEYS_DIR="$HANDOFF_DIR"
+# One private dir in the runtime dir, mounted at /run/agent-capsule, created with its first
+# file. Each secret in keys/ is moved into the environment and deleted by the entrypoint.
+# Never -e: podman writes those values into the container config on disk.
+HANDOFF_DIR="$LOCK_ROOT/run-$$"
+rm -rf "$HANDOFF_DIR"
+handoff() { # path content
+  if [[ ! -d "$HANDOFF_DIR" ]]; then
+    add_mount "$HANDOFF_DIR" /run/agent-capsule
     ENV_ARGS+=(-e AGENT_CAPSULE_KEYS_DIR=/run/agent-capsule/keys)
   fi
-  (umask 077 && printf '%s' "$2" > "$KEYS_DIR/$1")
+  (umask 077 && mkdir -p "$HANDOFF_DIR/${1%/*}" && printf '%s\n' "$2" > "$HANDOFF_DIR/$1")
 }
 
 # ----------------------------------------------------------------------------
@@ -1555,8 +1542,6 @@ forge_over_https() { # host helper
 # GitHub token handoff
 # ----------------------------------------------------------------------------
 # The token crosses over as GH_TOKEN in the keys dir.
-GH_TOKEN_HANDED=0
-
 if has_extra github; then
   gh_hosts_file="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
   gh_token=""
@@ -1570,8 +1555,7 @@ if has_extra github; then
     if grep -q 'oauth_token:' "$gh_hosts_file" 2>/dev/null; then
       echo ">> GitHub  : warning: the host gh keeps its token in plain text in $gh_hosts_file" >&2
     fi
-    handoff_key GH_TOKEN "$gh_token"
-    GH_TOKEN_HANDED=1
+    handoff keys/GH_TOKEN "$gh_token"
   fi
   unset gh_token
 
@@ -1585,8 +1569,6 @@ fi
 # glab sends GITLAB_TOKEN to whatever host a command names. Only a personal access
 # token crosses over: an OAuth token expires within hours, and refreshing it in the
 # capsule would rotate the host's refresh token and log the host out.
-GLAB_DIR=""
-
 if has_extra gitlab; then
   glab_config_file="${GLAB_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/glab-cli}/config.yml"
   glab_login="glab auth login --hostname $GITLAB_INSTANCE"
@@ -1606,10 +1588,7 @@ if has_extra gitlab; then
     if grep -Eq "^[[:space:]]+token:[[:space:]]*[\"']?[^\"'[:space:]]" "$glab_config_file" 2>/dev/null; then
       echo ">> GitLab  : warning: the host glab keeps a token in plain text in $glab_config_file" >&2
     fi
-    handoff_dir glab
-    GLAB_DIR="$HANDOFF_DIR"
-    (umask 077 && printf "hosts:\n    %s:\n        token: '%s'\n" "$GITLAB_INSTANCE" "$glab_token" \
-      > "$GLAB_DIR/config.yml")
+    handoff glab/config.yml "$(printf "hosts:\n    %s:\n        token: '%s'" "$GITLAB_INSTANCE" "$glab_token")"
     ENV_ARGS+=(-e GLAB_CONFIG_DIR=/run/agent-capsule/glab)
   fi
   unset glab_token
@@ -1628,7 +1607,7 @@ fi
 # API key handoff
 # ----------------------------------------------------------------------------
 for key in "${AGENT_SECRET_ENV[@]}"; do
-  [[ -z "${!key:-}" ]] || handoff_key "$key" "${!key}"
+  [[ -z "${!key:-}" ]] || handoff "keys/$key" "${!key}"
 done
 
 # ----------------------------------------------------------------------------
@@ -1636,11 +1615,8 @@ done
 # ----------------------------------------------------------------------------
 # Mounted, never built in, so the image does not hold the certificates. The
 # entrypoint keeps the trust bundle next to them, so the dir lasts the session.
-CA_DIR=""
 if [[ -n "$CA_PEM" ]]; then
-  handoff_dir ca
-  CA_DIR="$HANDOFF_DIR"
-  (umask 077 && printf '%s\n' "$CA_PEM" > "$CA_DIR/extra.pem")
+  handoff ca/extra.pem "$CA_PEM"
   ENV_ARGS+=(-e AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca)
 fi
 
@@ -1691,14 +1667,14 @@ echo ">> Auth    : $AUTH_HOME_DIR"
 if [[ "$SHARED_CRED_MOUNTED" == "1" ]]; then
   echo ">> Creds   : $AUTH_CRED_FILE -> $CONTAINER_CRED_PATH (shared, read-write)"
 fi
-if [[ "$GH_TOKEN_HANDED" == "1" ]]; then
+if [[ -f "$HANDOFF_DIR/keys/GH_TOKEN" ]]; then
   echo ">> GitHub  : host gh login${GH_USER:+ for $GH_USER} ($HANDOFF_WHERE); git uses HTTPS"
 fi
-if [[ -n "$GLAB_DIR" ]]; then
+if [[ -f "$HANDOFF_DIR/glab/config.yml" ]]; then
   echo ">> GitLab  : host glab login for $GITLAB_INSTANCE ($HANDOFF_WHERE); git uses HTTPS"
 fi
-if [[ -n "$CA_DIR" ]]; then
-  ca_count="$(grep -c -- '-----BEGIN CERTIFICATE-----' "$CA_DIR/extra.pem")"
+if [[ -n "$CA_PEM" ]]; then
+  ca_count="$(grep -c -- '-----BEGIN CERTIFICATE-----' <<<"$CA_PEM")"
   ca_noun=certificates
   [[ "$ca_count" == 1 ]] && ca_noun=certificate
   echo ">> CA      : $CA_CERTS ($ca_count $ca_noun, $HANDOFF_WHERE)"
