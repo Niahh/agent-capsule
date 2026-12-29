@@ -1710,18 +1710,15 @@ for kept in homes/running-home homes/linked-home/.agent auth-home/claude/.creden
   [[ -e "$CAPSULE_HOME/$kept" ]] || fail "--prune removed $kept"
 done
 
-# A session started while the question is open is kept.
-new_case prune-started-while-asking
+# A session started after the list is kept, even when the others are already being removed.
+new_case prune-started-meanwhile
 make_session_home idle-home 40
 make_session_home started-home 40
-PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune < <(
-  for ((i = 0; i < 100; i++)); do
-    ! grep -qF '>> Total' "$OUTPUT" 2>/dev/null || break
-    sleep 0.1
-  done
-  printf '%s\n' started-home > "$CASE_DIR/running"
-  echo y
-)
+mkdir "$CASE_DIR/bin"
+printf '#!%s\necho started-home > "%s"\nexec "%s" "$@"\n' \
+  "$BASH_BIN" "$CASE_DIR/running" "$(command -v rm)" > "$CASE_DIR/bin/rm"
+chmod +x "$CASE_DIR/bin/rm"
+PATH="$CASE_DIR/bin:$PATH" PODMAN_RUNNING="$CASE_DIR/running" run_capsule --prune --yes
 [[ "$(ls "$CAPSULE_HOME/homes")" == started-home ]] || fail "--prune did not keep only the session started meanwhile"
 
 # Without podman's answer nothing proves a home is not in use, so prune stops.

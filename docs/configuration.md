@@ -148,7 +148,6 @@ agent-capsule --prune-caches=7 --yes      # remove them, threshold 7 days
   `--yes`. It removes `.cache`, `.npm` and `go/pkg`. Transcripts, settings and `go/bin` stay, so the session can
   still be resumed.
 - The prune flags cover every session, so they take no `--session` or project path.
-- Sessions with a running container are skipped. If `podman ps` fails, nothing is
-  removed.
+- Sessions with a running container are skipped. If `podman ps` fails, pruning stops.
 - `auth-home/`, `project-memory/` and the rules file are never touched.
 
