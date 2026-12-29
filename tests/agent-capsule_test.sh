@@ -70,22 +70,9 @@ if [[ "${1:-}" == "image" && "${2:-}" == "inspect" ]]; then
   exit 0
 fi
 
-if [[ "${1:-}" == "images" ]]; then
-  [[ -f "${PODMAN_DANGLING:-}" ]] && cat "$PODMAN_DANGLING"
-  exit 0
-fi
-
 if [[ "${1:-}" == "ps" ]]; then
   [[ "${PODMAN_PS_FAIL:-0}" == "1" ]] && exit 125
   [[ -f "${PODMAN_RUNNING:-}" ]] && cat "$PODMAN_RUNNING"
-  exit 0
-fi
-
-if [[ "${1:-}" == "rmi" ]]; then
-  if [[ -f "${PODMAN_DANGLING:-}" ]]; then
-    grep -vxF "${2:-}" "$PODMAN_DANGLING" > "$PODMAN_DANGLING.tmp" || true
-    mv "$PODMAN_DANGLING.tmp" "$PODMAN_DANGLING"
-  fi
   exit 0
 fi
 
@@ -259,7 +246,6 @@ new_case() { # name
   : > "$GH_LOG"
   : > "$GLAB_LOG"
   : > "$PODMAN_IMAGE_STATE"
-  PODMAN_DANGLING=""
   ((case_count += 1))
 }
 
@@ -273,7 +259,6 @@ capsule_env() {
     PATH="$FAKE_BIN:$PATH"
     PODMAN_LOG="$PODMAN_LOG"
     PODMAN_IMAGE_STATE="$PODMAN_IMAGE_STATE"
-    PODMAN_DANGLING="${PODMAN_DANGLING:-}"
     AGENT_CAPSULE_HOME="$CAPSULE_HOME"
     AGENT_CAPSULE_DOCKERFILE="${AGENT_CAPSULE_DOCKERFILE:-$DOCKERFILE}"
     XDG_RUNTIME_DIR="$XDG_DIR"
@@ -1569,30 +1554,15 @@ for agent in claude codex opencode; do
   fi
 done
 
-# Rebuilding strands the image it replaced, so a build prunes what it superseded.
+# Rebuilding strands the image it replaced, so a build prunes what it superseded, and only a build.
+# The label and the missing --all are all that keep it off images this tool did not build or still tags.
 new_case prune-images-after-build
-PODMAN_DANGLING="$CASE_DIR/dangling"
-printf '%s\n' aaaa1111 bbbb2222 > "$PODMAN_DANGLING"
 run_capsule --shell --session prune-after-build "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_contains "$PODMAN_LOG" 'CALL=images'
-assert_arg_after "$PODMAN_LOG" rmi aaaa1111
-assert_arg_after "$PODMAN_LOG" rmi bbbb2222
-assert_contains "$OUTPUT" '>> Pruned  : 2 superseded image(s)'
-# The filters are all that keep rmi off images this tool did not build or still tags.
+assert_arg_after "$PODMAN_LOG" image prune
 assert_arg_after "$PODMAN_LOG" --filter 'label=io.agent-capsule.bundle'
-assert_arg_after "$PODMAN_LOG" --filter 'dangling=true'
-[[ ! -s "$PODMAN_DANGLING" ]] || fail "superseded images were not removed"
-
-# A launch that does not build leaves them alone.
-new_case prune-images-no-build
-PODMAN_DANGLING="$CASE_DIR/dangling"
-: > "$PODMAN_DANGLING"
-run_capsule --shell --session prune-no-build "$ROOT_DIR"
-printf '%s\n' cccc3333 > "$PODMAN_DANGLING"
-run_capsule --shell --session prune-no-build "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" 'CALL=build'
-assert_not_contains "$PODMAN_LOG" 'CALL=rmi'
+assert_not_contains "$PODMAN_LOG" 'ARG=--all'
+run_capsule --shell --session prune-after-build "$ROOT_DIR"
+assert_not_contains "$PODMAN_LOG" 'ARG=prune'
 
 # --yes skips the question.
 new_case prune-yes

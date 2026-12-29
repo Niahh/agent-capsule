@@ -806,30 +806,6 @@ else
   exit 1
 fi
 
-# podman build moves the tag, leaving the image it replaced behind untagged.
-# Two things keep this safe: only images this tool labelled are candidates, so
-# podman's own intermediate layers are untouched, and only untagged ones are, so
-# a differently named AGENT_CAPSULE_IMAGE survives. rmi refuses an image a
-# container still uses, which is why a failure here is not an error.
-prune_superseded_images() {
-  local removed=0
-  local image_id
-
-  while read -r image_id; do
-    [[ -n "$image_id" ]] || continue
-    if podman rmi "$image_id" >/dev/null 2>&1; then
-      removed=$((removed + 1))
-    fi
-  done < <(
-    podman images --filter 'label=io.agent-capsule.bundle' \
-      --filter 'dangling=true' --format '{{.ID}}' 2>/dev/null || true
-  )
-
-  if [[ "$removed" -gt 0 ]]; then
-    echo ">> Pruned  : $removed superseded image(s)"
-  fi
-}
-
 sha256_stream() {
   "${SHA256_COMMAND[@]}" | awk '{print $1}'
 }
@@ -1283,7 +1259,9 @@ if [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
     --label "io.agent-capsule.tools=${TOOLS:-none}" \
     -f "$DOCKERFILE_SRC" \
     -t "$IMAGE_REF" "$BUILD_CONTEXT_DIR"
-  prune_superseded_images
+  # The build moved the tag, leaving the image it replaced untagged. podman skips one that a
+  # container still uses, and without --all every tagged one, such as another AGENT_CAPSULE_IMAGE.
+  podman image prune --force --filter label=io.agent-capsule.bundle >/dev/null || true
 fi
 # Run this image, not the tag: once the lock is released, a launch with another
 # tool list can move the tag before podman run starts.
