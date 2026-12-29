@@ -1346,7 +1346,7 @@ new_case worklog-plugin-missing
 copy_build_context
 rm -rf "$CASE_DIR/plugins"
 AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule_fails --shell --session worklog-noplugin "$ROOT_DIR"
-assert_contains "$OUTPUT" "Container file not found: $CASE_DIR/plugins/worklog"
+assert_contains "$OUTPUT" "Container files missing from $CASE_DIR."
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 # The project is the vault itself, inside it, or a sibling whose name only starts like the vault's.

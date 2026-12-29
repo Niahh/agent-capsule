@@ -879,18 +879,6 @@ sha256_stream() {
   "${SHA256_COMMAND[@]}" | awk '{print $1}'
 }
 
-sha256_file() {
-  "${SHA256_COMMAND[@]}" "$1" | awk '{print $1}'
-}
-
-# One hash of the sorted relative paths and contents, so renames and edits both change it.
-sha256_dir() {
-  (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r file; do
-    printf '%s\n' "$file"
-    "${SHA256_COMMAND[@]}" "$file" | awk '{print $1}'
-  done) | sha256_stream
-}
-
 # Containers default to UTC, so pass the host zone: $TZ, else the /etc/localtime link target.
 host_time_zone() {
   local tz="${TZ:-}"
@@ -1312,18 +1300,12 @@ DOCKERFILE_SRC="$(resolve_dockerfile)"
 # what it copies beside it, and the repository's .dockerignore keeps the rest out. Every image
 # copies all of it, so an edit to any of it rebuilds, whatever this run selects.
 BUILD_CONTEXT_DIR="$(dirname "$DOCKERFILE_SRC")"
-CONTEXT_HASHES=("$(sha256_file "$DOCKERFILE_SRC")")
-for context_path in entrypoint.sh install-release.sh plugins/worklog; do
-  context_path="$BUILD_CONTEXT_DIR/$context_path"
-  if [[ -d "$context_path" ]]; then
-    CONTEXT_HASHES+=("$(sha256_dir "$context_path")")
-  elif [[ -f "$context_path" ]]; then
-    CONTEXT_HASHES+=("$(sha256_file "$context_path")")
-  else
-    echo "Container file not found: $context_path" >&2
-    exit 1
-  fi
-done
+CONTEXT_HASHES="$(cd "$BUILD_CONTEXT_DIR" &&
+  find -L "${DOCKERFILE_SRC##*/}" entrypoint.sh install-release.sh plugins/worklog -type f \
+    -exec "${SHA256_COMMAND[@]}" {} + | LC_ALL=C sort)" || {
+  echo "Container files missing from $BUILD_CONTEXT_DIR." >&2
+  exit 1
+}
 
 # ----------------------------------------------------------------------------
 # Build image if needed
@@ -1341,7 +1323,7 @@ for tool in "${KNOWN_TOOLS[@]}"; do
   ! has_tool "$tool" || tool_selected=1
   BUILD_ARGS+=(--build-arg "TOOL_${tool_arg//-/_}=$tool_selected")
 done
-HASH="$(printf '%s\n' "${BUILD_ARGS[@]}" "${CONTEXT_HASHES[@]}" | sha256_stream)"
+HASH="$(printf '%s\n' "${BUILD_ARGS[@]}" "$CONTEXT_HASHES" | sha256_stream)"
 
 # Freshness is checked inside the lock only. An unlocked pre-check would let runs
 # that do not build skip the lock, at the cost of a second inspect on runs that do.
