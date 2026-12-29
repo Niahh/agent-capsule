@@ -659,13 +659,6 @@ exec 3>&1 1>&2
 load_agent_profile "$AGENT"
 AUTH_HOME_DIR="$AUTH_ROOT_DIR/$AGENT"
 
-# Superpowers documents these opt-outs. They are not secret, so -e by name is enough.
-ENV_PASS=(
-  SUPERPOWERS_DISABLE_TELEMETRY
-  DISABLE_TELEMETRY
-  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
-)
-
 # Per-project memory is a Claude Code mechanism; other agents get it disabled
 # outright (the memory flags become accepted no-ops). A login has no project.
 [[ "$AGENT" == "claude" && "$AUTH_LOGIN" == "0" ]] || SHARED_MEMORY_ENABLED=0
@@ -753,25 +746,16 @@ sha256_stream() {
 
 # Containers default to UTC, so pass the host zone: $TZ, else the /etc/localtime link target.
 host_time_zone() {
+  # glibc reads ":Area/City" as "Area/City".
   local tz="${TZ:-}"
-  local target
+  tz="${tz#:}"
 
-  # glibc reads ":Area/City" as "Area/City", and a path into a zoneinfo tree names its zone.
-  [[ "$tz" != :[!/]* ]] || tz="${tz#:}"
-  if [[ "$tz" == *zoneinfo/* ]]; then
-    printf '%s\n' "${tz#*zoneinfo/}"
-    return 0
+  # A path names its zone inside a zoneinfo tree. Any other means nothing in the container.
+  if [[ -z "$tz" || ( "$tz" == /* && "$tz" != *zoneinfo/* ) ]]; then
+    tz="$(readlink /etc/localtime 2>/dev/null)" || return 0
+    [[ "$tz" == *zoneinfo/* ]] || return 0
   fi
-  if [[ -n "$tz" && "$tz" != [:/]* ]]; then
-    printf '%s\n' "$tz"
-    return 0
-  fi
-  # Any other path names a host file, which means nothing in the container.
-  target="$(readlink /etc/localtime 2>/dev/null || true)"
-  if [[ "$target" == *zoneinfo/* ]]; then
-    printf '%s\n' "${target#*zoneinfo/}"
-  fi
-  return 0
+  printf '%s\n' "${tz#*zoneinfo/}"
 }
 
 # ----------------------------------------------------------------------------
@@ -1296,11 +1280,8 @@ if [[ "$WORKLOG_ENABLED" == "1" ]]; then
   fi
 fi
 
-for key in "${ENV_PASS[@]}"; do
-  if [[ -n "${!key:-}" ]]; then
-    ENV_ARGS+=(-e "$key")
-  fi
-done
+# Superpowers documents these opt-outs. podman passes one named without a value only if the host sets it.
+ENV_ARGS+=(-e SUPERPOWERS_DISABLE_TELEMETRY -e DISABLE_TELEMETRY -e CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)
 
 # Herdr wrapper hint. The host foreground process is podman, while the agent
 # runs inside the container.
