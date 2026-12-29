@@ -888,7 +888,7 @@ new_case ca-certificates-only
 AGENT_CAPSULE_CA_CERTS="$CASE_DIR/corp.pem" run_capsule --with ca --shell --session ca-on "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_CA_DIR=/run/agent-capsule/ca'
 assert_not_contains "$PODMAN_LOG" 'MIIBcapsuleRoot'
-assert_contains "$OUTPUT" '2 certificates'
+assert_contains "$OUTPUT" '2 certificate(s)'
 ca_dir="$(mount_source /run/agent-capsule)/ca"
 [[ "$ca_dir" == "$XDG_DIR/"* ]] || fail "CA dir is outside the runtime dir: $ca_dir"
 expected_ca="$(printf -- '%s\n' '-----BEGIN CERTIFICATE-----' MIIBcapsuleRootOne \
