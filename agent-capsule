@@ -1018,41 +1018,18 @@ PROJECT_DIR="$RESOLVED_DIR"
 # host-identical path keeps new worktree metadata valid outside the container.
 # Existing linked worktrees also need their common Git directory mounted at its
 # original path because it normally lives outside the selected worktree.
-GIT_COMMON_DIR=""
-GIT_COMMON_EXTERNAL=0
-GIT_MAIN_WORKTREE=""
-GIT_COMMON_RAW=""
-
-if command -v git >/dev/null 2>&1 && git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  GIT_COMMON_RAW="$(git -C "$PROJECT_DIR" rev-parse --git-common-dir)"
-  case "$GIT_COMMON_RAW" in
-    /*) GIT_COMMON_DIR="$GIT_COMMON_RAW" ;;
-    *) GIT_COMMON_DIR="$PROJECT_DIR/$GIT_COMMON_RAW" ;;
-  esac
-  GIT_COMMON_DIR="$(cd -P "$GIT_COMMON_DIR" 2>/dev/null && pwd)" || {
-    echo "Cannot resolve the Git common directory for: $PROJECT_DIR" >&2
-    exit 1
-  }
-
-  GIT_MAIN_WORKTREE="$(
-    git -C "$PROJECT_DIR" worktree list --porcelain 2>/dev/null |
-      awk '/^worktree / { sub(/^worktree /, ""); print; exit }'
-  )"
-  if [[ -n "$GIT_MAIN_WORKTREE" ]]; then
-    GIT_MAIN_WORKTREE="$(cd -P "$GIT_MAIN_WORKTREE" 2>/dev/null && pwd)" || GIT_MAIN_WORKTREE=""
+GIT_EXTERNAL_DIR=""
+MEMORY_ROOT="$PROJECT_DIR"
+if git_common_dir="$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null)"; then
+  git_common_dir="$(cd "$PROJECT_DIR" && cd -P "$git_common_dir" && pwd)"
+  # How git itself names the main worktree.
+  MEMORY_ROOT="${git_common_dir%/.git}"
+  # From a plain subdirectory the repository .git is outside too, but mounting it without
+  # its worktree would present the whole repo as deleted inside the container.
+  if [[ "$git_common_dir" != "$PROJECT_DIR"/* &&
+    "$(git -C "$PROJECT_DIR" rev-parse --show-toplevel 2>/dev/null)" == "$PROJECT_DIR" ]]; then
+    GIT_EXTERNAL_DIR="$git_common_dir"
   fi
-
-  GIT_TOPLEVEL="$(git -C "$PROJECT_DIR" rev-parse --show-toplevel 2>/dev/null)" || GIT_TOPLEVEL=""
-
-  case "$GIT_COMMON_DIR" in
-    "$PROJECT_DIR" | "$PROJECT_DIR"/*) ;;
-    *)
-      # Only a worktree launched at its top level owns the external common
-      # dir. From a plain subdirectory the repository .git also resolves
-      # here, and mounting it without its worktree would present the whole
-      # repo as deleted inside the container.
-      [[ "$GIT_TOPLEVEL" == "$PROJECT_DIR" ]] && GIT_COMMON_EXTERNAL=1 ;;
-  esac
 elif [[ -f "$PROJECT_DIR/.git" ]]; then
   echo "Cannot use linked worktree or submodule without a working host git command: $PROJECT_DIR" >&2
   exit 1
@@ -1098,7 +1075,7 @@ fi
 # worktrees of one repository converge on the same host directory. The in-container path
 # follows the agent's cwd instead: claude derives its projects slug from where it runs.
 if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
-  memory_hash="$(printf '%s' "${GIT_MAIN_WORKTREE:-$PROJECT_DIR}" | sha256_stream)"
+  memory_hash="$(printf '%s' "$MEMORY_ROOT" | sha256_stream)"
   PROJECT_MEMORY_DIR="$STATE_DIR/project-memory/${memory_hash:0:12}"
   memory_slug="$(printf '%s' "$PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
   AGENT_MEMORY_REL=".claude/projects/$memory_slug/memory"
@@ -1516,8 +1493,8 @@ if [[ "$PROJECT_DIR" != "/workspace" ]]; then
   add_mount "$PROJECT_DIR" /workspace
 fi
 
-if [[ "$GIT_COMMON_EXTERNAL" == "1" ]]; then
-  add_mount "$GIT_COMMON_DIR" "$GIT_COMMON_DIR"
+if [[ -n "$GIT_EXTERNAL_DIR" ]]; then
+  add_mount "$GIT_EXTERNAL_DIR" "$GIT_EXTERNAL_DIR"
 fi
 
 # ----------------------------------------------------------------------------
@@ -1759,8 +1736,8 @@ TTY_ARGS=(-i)
 # Run
 # ----------------------------------------------------------------------------
 echo ">> Project : $PROJECT_DIR (working directory; also available at /workspace)"
-if [[ "$GIT_COMMON_EXTERNAL" == "1" ]]; then
-  echo ">> Git     : $GIT_COMMON_DIR (linked-worktree metadata)"
+if [[ -n "$GIT_EXTERNAL_DIR" ]]; then
+  echo ">> Git     : $GIT_EXTERNAL_DIR (linked-worktree metadata)"
 fi
 echo ">> Session : $SESSION_NAME"
 echo ">> State   : $HOME_DIR"
