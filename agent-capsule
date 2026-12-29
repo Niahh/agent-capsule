@@ -1252,41 +1252,31 @@ acquire_build_lock "$LOCK_ROOT/image.lock"
 image_labels='{{ index .Labels "io.agent-capsule.bundle" }} {{ index .Labels "io.agent-capsule.refreshed-at" }}'
 image_labels+=' {{ index .Labels "io.agent-capsule.agent" }}'
 IMAGE_STATE="$(podman image inspect --format "$image_labels" "$IMAGE_REF" 2>/dev/null || true)"
-read -r IMAGE_BUNDLE_HASH IMAGE_REFRESHED_AT IMAGE_AGENT _ <<<"$IMAGE_STATE" || true
+read -r IMAGE_BUNDLE_HASH REFRESHED_AT IMAGE_AGENT _ <<<"$IMAGE_STATE"
 
 # Missing or legacy metadata gets one full refresh even when age checks are
 # disabled. The resulting label makes later AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=0
 # launches stable.
-REFRESH_REASON=""
-if [[ "$FORCE_BUILD" == "1" ]]; then
-  REFRESH_REASON=forced
-elif [[ ! "$IMAGE_REFRESHED_AT" =~ ^[0-9]+$ ]]; then
-  REFRESH_REASON=metadata
-elif ((MAX_IMAGE_AGE_DAYS > 0 && $(date +%s) - IMAGE_REFRESHED_AT > MAX_IMAGE_AGE_DAYS * 86400)); then
-  REFRESH_REASON=stale
-fi
-
-NEEDS_BUILD=0
-if [[ -n "$REFRESH_REASON" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
-  NEEDS_BUILD=1
+build_note="$AGENT, tools: ${TOOLS:-none}"
+now="$(date +%s)"
+REFRESH=0
+if [[ "$FORCE_BUILD" == "1" || ! "$REFRESHED_AT" =~ ^[0-9]+$ ]]; then
+  REFRESH=1
+elif ((MAX_IMAGE_AGE_DAYS > 0 && now - REFRESHED_AT > MAX_IMAGE_AGE_DAYS * 86400)); then
+  REFRESH=1
+  build_note+="; over $MAX_IMAGE_AGE_DAYS days old, refreshing"
 fi
 
 # A login only needs the agent CLI, so any image of this agent will do; refreshes wait.
 if [[ "$AUTH_LOGIN" == "1" && "$FORCE_BUILD" != "1" && "$IMAGE_AGENT" == "$AGENT" ]]; then
-  NEEDS_BUILD=0
-fi
-
-if [[ "$NEEDS_BUILD" == "1" ]]; then
-  build_note="$AGENT, tools: ${TOOLS:-none}"
+  :
+elif [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
   BUILD_REFRESH_ARGS=()
-  REFRESHED_AT="$IMAGE_REFRESHED_AT"
   # An unpinned install produces the same RUN string every time, so a refresh
   # has to bypass the layer cache or it reinstalls what is already there.
-  if [[ -n "$REFRESH_REASON" ]]; then
+  if [[ "$REFRESH" == "1" ]]; then
     BUILD_REFRESH_ARGS=(--pull=always --no-cache)
-    REFRESHED_AT="$(date +%s)"
-    [[ "$REFRESH_REASON" == "stale" ]] &&
-      build_note="$build_note; over $MAX_IMAGE_AGE_DAYS days old, refreshing"
+    REFRESHED_AT="$now"
   fi
   echo ">> Building $IMAGE_REF ($build_note)..."
   podman build \
