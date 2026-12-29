@@ -143,7 +143,7 @@ agent-capsule --prune-caches=7 --yes      # remove them, threshold 7 days
 ```
 
 - `--prune` ignores age and removes whole session homes, transcripts included, once you answer `y`, or at once
-  with `--yes`. A session still waiting for its image build is not running yet, so it is listed too.
+  with `--yes`. A session still waiting for its image build is not running yet, so it is removed too.
 - `--prune-caches` covers sessions where nothing changed in that many days, and only lists them until you add
   `--yes`. It removes `.cache`, `.npm` and `go/pkg`. Transcripts, settings and `go/bin` stay, so the session can
   still be resumed.
