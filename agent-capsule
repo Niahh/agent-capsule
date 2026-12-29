@@ -131,12 +131,6 @@ PINS=(
   "sops SOPS_VERSION tag"
   "hurl HURL_VERSION semver"
 )
-declare -A PIN
-for row in "${PINS[@]}"; do
-  read -r _ pin_var _ <<<"$row"
-  pin_env="AGENT_CAPSULE_$pin_var"
-  PIN[$pin_var]="${!pin_env:-}"
-done
 
 # Unpinned tools track latest at build time, so an old image quietly stops doing
 # that. Age is the only signal for it: the bundle hash cannot see upstream move.
@@ -677,7 +671,8 @@ while [[ "${1:-}" == -* ]]; do
       echo "agent-capsule $VERSION"
       for row in "${PINS[@]}"; do
         read -r pin_tool pin_var _ <<<"$row"
-        echo "$pin_tool ${PIN[$pin_var]:-latest} (AGENT_CAPSULE_$pin_var)"
+        pin_env="AGENT_CAPSULE_$pin_var"
+        echo "$pin_tool ${!pin_env:-latest} ($pin_env)"
       done
       exit 0
       ;;
@@ -773,15 +768,20 @@ fi
 # ----------------------------------------------------------------------------
 # Validate environment
 # ----------------------------------------------------------------------------
+# The build args and the context decide what the image holds, so together they are its
+# hash. --with is not among them: it never changes what is installed.
+BUILD_ARGS=(--build-arg "NODE_TAG=$NODE_TAG" --build-arg "GO_TAG=$GO_TAG" --build-arg "AGENT=$AGENT")
 for row in "${PINS[@]}"; do
   read -r _ pin_var pin_kind <<<"$row"
-  pin="${PIN[$pin_var]}"
+  pin_env="AGENT_CAPSULE_$pin_var"
+  pin="${!pin_env:-}"
   pin_prefix=""
   [[ "$pin_kind" == semver ]] || pin_prefix=v
   if [[ -n "$pin" && ! "$pin" =~ ^${pin_prefix}[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-    echo "Invalid AGENT_CAPSULE_$pin_var: $pin (use ${pin_prefix}X.Y.Z)" >&2
+    echo "Invalid $pin_env: $pin (use ${pin_prefix}X.Y.Z)" >&2
     exit 1
   fi
+  BUILD_ARGS+=(--build-arg "$pin_var=$pin")
 done
 
 if [[ ! "$MAX_IMAGE_AGE_DAYS" =~ ^[0-9]{1,5}$ ]]; then
@@ -924,9 +924,13 @@ for req in "${REQUESTED_TOOLS[@]}"; do
   }
 done
 for tool in "${KNOWN_TOOLS[@]}"; do
+  tool_arg="${tool^^}"
+  tool_selected=0
   if in_list "$tool" "${REQUESTED_TOOLS[@]}"; then
     TOOLS="${TOOLS:+$TOOLS,}$tool"
+    tool_selected=1
   fi
+  BUILD_ARGS+=(--build-arg "TOOL_${tool_arg//-/_}=$tool_selected")
 done
 
 # A forge integration lends its CLI the host login, so that CLI must be in the image.
@@ -1230,19 +1234,6 @@ CONTEXT_HASHES="$(cd "$BUILD_CONTEXT_DIR" &&
 # ----------------------------------------------------------------------------
 # Build image if needed
 # ----------------------------------------------------------------------------
-# The build args and the context decide what the image holds, so together they are its
-# hash. --with is not among them: it never changes what is installed.
-BUILD_ARGS=(--build-arg "NODE_TAG=$NODE_TAG" --build-arg "GO_TAG=$GO_TAG" --build-arg "AGENT=$AGENT")
-for row in "${PINS[@]}"; do
-  read -r _ pin_var _ <<<"$row"
-  BUILD_ARGS+=(--build-arg "$pin_var=${PIN[$pin_var]}")
-done
-for tool in "${KNOWN_TOOLS[@]}"; do
-  tool_arg="${tool^^}"
-  tool_selected=0
-  ! has_tool "$tool" || tool_selected=1
-  BUILD_ARGS+=(--build-arg "TOOL_${tool_arg//-/_}=$tool_selected")
-done
 HASH="$(printf '%s\n' "${BUILD_ARGS[@]}" "$CONTEXT_HASHES" | sha256_stream)"
 
 # Freshness is checked inside the lock only. An unlocked pre-check would let runs
