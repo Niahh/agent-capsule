@@ -530,8 +530,7 @@ PRUNE_YES=0
 # Seeded from the environment. The first CLI --with replaces that seed instead
 # of adding to it, otherwise an ambient default extra could never be dropped for
 # a single run (--with none then selects nothing at all).
-EXTRAS_REQUESTED=()
-[[ -n "${AGENT_CAPSULE_WITH:-}" ]] && EXTRAS_REQUESTED=("$AGENT_CAPSULE_WITH")
+EXTRAS_REQUESTED="${AGENT_CAPSULE_WITH:-}"
 WITH_EXPLICIT=0
 
 while [[ "${1:-}" == -* ]]; do
@@ -618,9 +617,9 @@ while [[ "${1:-}" == -* ]]; do
         printf '%s\n' "${KNOWN_EXTRAS[@]}"
         exit 0
       }
-      [[ "$WITH_EXPLICIT" == "0" ]] && EXTRAS_REQUESTED=()
+      [[ "$WITH_EXPLICIT" == "1" ]] || EXTRAS_REQUESTED=""
       WITH_EXPLICIT=1
-      EXTRAS_REQUESTED+=("$2")
+      EXTRAS_REQUESTED+=",$2"
       shift 2
       ;;
     -m|--mount)
@@ -732,8 +731,8 @@ ENV_PASS=(
 )
 
 # Per-project memory is a Claude Code mechanism; other agents get it disabled
-# outright (the memory flags become accepted no-ops).
-[[ "$AGENT" == "claude" ]] || SHARED_MEMORY_ENABLED=0
+# outright (the memory flags become accepted no-ops). A login has no project.
+[[ "$AGENT" == "claude" && "$AUTH_LOGIN" == "0" ]] || SHARED_MEMORY_ENABLED=0
 
 # --auth-login runs in its own dedicated home, so an explicit --session would
 # be silently ignored. Reject the combination instead. A session coming from
@@ -865,12 +864,8 @@ host_time_zone() {
 # KNOWN_EXTRAS order so it is deduplicated and canonical: --with a,b and
 # --with b --with a --with a must produce the same runtime selection.
 EXTRAS=""
-REQUESTED_EXTRAS=()
-
-if [[ "${#EXTRAS_REQUESTED[@]}" -gt 0 ]]; then
-  # tr does two jobs here: fold case, and split the comma lists into words.
-  read -r -a REQUESTED_EXTRAS <<<"$(printf '%s ' "${EXTRAS_REQUESTED[@]}" | tr 'A-Z,' 'a-z ')"
-fi
+# tr does two jobs here: fold case, and split the comma lists into words.
+read -r -a REQUESTED_EXTRAS <<<"$(tr 'A-Z,' 'a-z ' <<<"$EXTRAS_REQUESTED")"
 
 for req in "${REQUESTED_EXTRAS[@]}"; do
   if in_list "$req" "${KNOWN_TOOLS[@]}"; then
@@ -881,53 +876,29 @@ for req in "${REQUESTED_EXTRAS[@]}"; do
     echo "Unknown integration: $req (known: ${KNOWN_EXTRAS[*]})" >&2
     exit 1
   }
+  # Silently dropping what comes with `none` would look like it was selected.
+  if [[ "$req" != none ]] && in_list none "${REQUESTED_EXTRAS[@]}"; then
+    echo "--with none cannot be combined with other integrations (got: $req)" >&2
+    exit 1
+  fi
 done
 
-# Combining `none` with real integrations is contradictory; silently dropping them
-# would look like they were selected.
-if in_list none "${REQUESTED_EXTRAS[@]}"; then
-  for req in "${REQUESTED_EXTRAS[@]}"; do
-    [[ "$req" == "none" ]] || {
-      echo "--with none cannot be combined with other integrations (got: $req)" >&2
-      exit 1
-    }
-  done
-fi
-
 # The shortcut flags edit the list, never replace it: --with github --vault selects both.
-case "$VAULT_SHORTCUT" in
-  on) REQUESTED_EXTRAS+=(vault) ;;
-  off)
-    kept_extras=()
-    for req in "${REQUESTED_EXTRAS[@]}"; do
-      case "$req" in
-        vault) ;;
-        worklog) echo ">> Worklog : disabled for this run (--no-vault)" >&2 ;;
-        *) kept_extras+=("$req") ;;
-      esac
-    done
-    REQUESTED_EXTRAS=("${kept_extras[@]}")
-    ;;
-esac
-
-# Authentication uses a dedicated home, without integrations, the vault or project memory.
-# A private CA stays, since the login may have to reach a server behind it.
-if [[ "$AUTH_LOGIN" == "1" ]]; then
-  if in_list ca "${REQUESTED_EXTRAS[@]}"; then
-    REQUESTED_EXTRAS=(ca)
-  else
-    REQUESTED_EXTRAS=()
-  fi
-  SHARED_MEMORY_ENABLED=0
-fi
+[[ "$VAULT_SHORTCUT" != on ]] || REQUESTED_EXTRAS+=(vault)
 
 # Emit in canonical order. Agent-specific integrations never activate under an
 # unsupported agent: an explicit --with fails loudly, while an ambient default
 # is dropped so a persistent AGENT_CAPSULE_WITH does not block switching agents.
 for extra in "${KNOWN_EXTRAS[@]}"; do
   in_list "$extra" "${REQUESTED_EXTRAS[@]}" || continue
+  # A login runs without integrations, but may have to reach a server behind a private CA.
+  [[ "$AUTH_LOGIN" == "0" || "$extra" == ca ]] || continue
+  if [[ "$VAULT_SHORTCUT" == off && "$extra" == vault ]]; then
+    continue
+  elif [[ "$VAULT_SHORTCUT" == off && "$extra" == worklog ]]; then
+    echo ">> Worklog : disabled for this run (--no-vault)" >&2
   # worklog is a Claude Code plugin, useless to the other agents.
-  if [[ "$extra" != "worklog" || "$AGENT" == "claude" ]]; then
+  elif [[ "$extra" != "worklog" || "$AGENT" == "claude" ]]; then
     EXTRAS="${EXTRAS:+$EXTRAS,}$extra"
   elif [[ "$WITH_EXPLICIT" == "1" ]]; then
     echo "Extra '$extra' is not available with --agent $AGENT." >&2
@@ -945,8 +916,7 @@ done
 
 # The tool list is read like --with: case folded, comma separated, canonical order.
 TOOLS=""
-REQUESTED_TOOLS=()
-read -r -a REQUESTED_TOOLS <<<"$(printf '%s' "${AGENT_CAPSULE_TOOLS:-}" | tr 'A-Z,' 'a-z ')"
+read -r -a REQUESTED_TOOLS <<<"$(tr 'A-Z,' 'a-z ' <<<"${AGENT_CAPSULE_TOOLS:-}")"
 for req in "${REQUESTED_TOOLS[@]}"; do
   in_list "$req" "${KNOWN_TOOLS[@]}" || {
     echo "Unknown tool in AGENT_CAPSULE_TOOLS: $req (known: ${KNOWN_TOOLS[*]})" >&2
