@@ -1239,7 +1239,6 @@ if [[ "$REFRESH" == "1" || "$IMAGE_BUNDLE_HASH" != "$HASH" ]]; then
     "${BUILD_ARGS[@]}" \
     --label "io.agent-capsule.bundle=$HASH" \
     --label "io.agent-capsule.refreshed-at=$REFRESHED_AT" \
-    --label "io.agent-capsule.tools=${TOOLS:-none}" \
     -f "$DOCKERFILE_SRC" \
     -t "$IMAGE_REF" "$BUILD_CONTEXT_DIR"
   # The build moved the tag, leaving the image it replaced untagged. podman skips one that a

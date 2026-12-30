@@ -710,7 +710,6 @@ run_capsule --shell --session tools-none "$ROOT_DIR"
 for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   assert_arg_after "$PODMAN_LOG" --build-arg "$(tool_build_arg "$tool")=0"
 done
-assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=none'
 assert_contains "$OUTPUT" '>> Tools   : none'
 AGENT_CAPSULE_TOOLS=Talos,gh,talos run_capsule --shell --session tools-some "$ROOT_DIR"
 for tool in "${KNOWN_TOOL_NAMES[@]}"; do
@@ -718,7 +717,6 @@ for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   [[ "$tool" != gh && "$tool" != talos ]] || selected=1
   assert_arg_after "$PODMAN_LOG" --build-arg "$(tool_build_arg "$tool")=$selected"
 done
-assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.tools=gh,talos'
 assert_contains "$OUTPUT" '>> Tools   : gh,talos'
 
 # A tool list change rebuilds from cache, so the last refresh survives it.
