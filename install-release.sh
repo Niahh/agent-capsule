@@ -52,24 +52,12 @@ trap 'rm -rf "$work"' EXIT
 curl -sSfL "$download/$asset" -o "$work/$asset"
 curl -sSfL "$download/$sums" -o "$work/sums"
 
-# Sums files differ: one hash, "HASH  FILE" lines, or yq's one line per file with a digest
-# of every algorithm it knows. Finding the computed SHA-256 on the line that names the
-# asset covers all three, and is as strong as reading its column: the file comes from the
-# same release, so whoever could forge one of its fields controls all of them.
+# Sums files differ: a bare hash, "HASH  FILE" lines, or yq's one line per file with a digest of
+# every algorithm it knows. The computed SHA-256 must be the whole file, or share a line with the
+# asset's exact name. Reading its column would add nothing: whoever could forge one field controls all.
 hash="$(sha256sum "$work/$asset" | awk '{print $1}')"
-if ! awk -v file="$asset" -v hash="$hash" '
-  NR == 1 && NF == 1 && $1 == hash { found = 1 }
-  {
-    named = 0
-    matched = 0
-    for (i = 1; i <= NF; i++) {
-      if ($i == file) named = 1
-      if ($i == hash) matched = 1
-    }
-    if (named && matched) found = 1
-  }
-  END { exit !found }
-' "$work/sums"; then
+if [[ "$(<"$work/sums")" != "$hash" ]] &&
+  ! grep -wF "$hash" "$work/sums" | tr -s ' ' '\n' | grep -xF "$asset" >/dev/null; then
   echo "install-release: $asset does not match its SHA-256 in $sums" >&2
   exit 1
 fi
