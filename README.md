@@ -136,7 +136,7 @@ see [Configuration](docs/configuration.md).
 - [Profiles](docs/profiles.md): a second login for the same agent, side by side.
 - [Shell completion](docs/shell-completion.md): bash and zsh setup.
 - [macOS](docs/macos.md): the Podman machine volumes.
-- [Upgrading](docs/upgrading.md): from 0.4 and from 0.3.
+- [Upgrading](docs/upgrading.md): from 0.5, 0.4 and 0.3.
 
 ## License
 

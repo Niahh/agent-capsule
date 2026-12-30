@@ -1,5 +1,10 @@
 # Upgrading
 
+## Upgrading from 0.5
+
+- `--prune-sessions` is gone. `--prune` lists every session that is not running, whatever its age, and removes
+  them all once you confirm. `--prune-caches` still frees space by age and keeps the transcripts.
+
 ## Upgrading from 0.4
 
 - `--ca` is gone. Use `--with ca` for one run, or `ca` in `AGENT_CAPSULE_WITH`. `--with`
