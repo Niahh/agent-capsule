@@ -207,7 +207,6 @@ load_agent_profile() {
       AGENT_SKILLS_REL=".claude/skills"
       # API keys, handed over through the runtime dir like the gh token.
       AGENT_SECRET_ENV=(ANTHROPIC_API_KEY)
-      AGENT_AUTH_DEVICE_DEFAULT=0
       ;;
     codex)
       AGENT_AUTH_CMD=(codex login)
@@ -216,7 +215,6 @@ load_agent_profile() {
       AGENT_RULES_REL=.codex/AGENTS.md
       AGENT_SKILLS_REL=.codex/skills
       AGENT_SECRET_ENV=(OPENAI_API_KEY)
-      AGENT_AUTH_DEVICE_DEFAULT=1
       ;;
     opencode)
       AGENT_AUTH_CMD=(opencode auth login)
@@ -227,7 +225,6 @@ load_agent_profile() {
       AGENT_RULES_REL=".config/opencode/AGENTS.md"
       AGENT_SKILLS_REL=".config/opencode/skills"
       AGENT_SECRET_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY)
-      AGENT_AUTH_DEVICE_DEFAULT=0
       ;;
     *)
       echo "Unknown agent: $1 (known: ${KNOWN_AGENTS[*]})" >&2
@@ -1306,11 +1303,9 @@ opencode_integrations() {
 
 RUN_CMD=("$AGENT" "${AGENT_RUN_ARGS[@]}" "${AGENT_ARGS[@]}")
 if [[ "$AUTH_LOGIN" == "1" ]]; then
-  if [[ "$AGENT_AUTH_DEVICE_DEFAULT" == "1" && "${#AGENT_ARGS[@]}" -eq 0 ]]; then
-    RUN_CMD=("${AGENT_AUTH_CMD[@]}" --device-auth)
-  else
-    RUN_CMD=("${AGENT_AUTH_CMD[@]}" "${AGENT_ARGS[@]}")
-  fi
+  # Codex's browser login calls back to a port that only the container can reach.
+  [[ "$AGENT" != "codex" || "${#AGENT_ARGS[@]}" -gt 0 ]] || AGENT_ARGS=(--device-auth)
+  RUN_CMD=("${AGENT_AUTH_CMD[@]}" "${AGENT_ARGS[@]}")
 fi
 
 # ----------------------------------------------------------------------------
@@ -1532,14 +1527,6 @@ echo ">> Image   : $IMAGE_REF"
 printf '%s\n' "${STATUS[@]}"
 
 [[ "$AUTH_LOGIN" == "1" ]] && echo ">> Mode    : auth login"
-if [[ "$AUTH_LOGIN" == "1" && "$AGENT" == "codex" && "$SHELL_MODE" != "1" ]]; then
-  if [[ "${#AGENT_ARGS[@]}" -eq 0 ]]; then
-    echo ">> Login   : device-code flow; approve the code codex prints at the URL it shows, from any browser."
-  else
-    echo ">> Login   : custom login args; note the browser flow does not work" \
-      "in the capsule (callback port unreachable)."
-  fi
-fi
 [[ "$OFFLINE" == "1" ]] && echo ">> Network : disabled"
 # --shell runs bash instead, and the status says what would have run, in a form that
 # can be pasted: built from the same array, it cannot drift from it.
