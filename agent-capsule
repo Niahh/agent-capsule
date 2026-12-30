@@ -1059,10 +1059,10 @@ fi
 # follows the agent's cwd instead: claude derives its projects slug from where it runs.
 if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
   memory_dir="$STATE_DIR/project-memory/$(short_hash "$MEMORY_ROOT")"
-  memory_slug="$(printf '%s' "$PROJECT_DIR" | tr -c 'a-zA-Z0-9' '-')"
+  memory_slug="${PROJECT_DIR//[^a-zA-Z0-9]/-}"
   memory_target=".claude/projects/$memory_slug/memory"
-  # The slug is one folder name, and a name over 255 bytes cannot be created.
-  if [[ "${#memory_slug}" -gt 255 ]]; then
+  # Claude Code cuts a longer name at 200 characters and adds a hash of its own.
+  if [[ "${#memory_slug}" -gt 200 ]]; then
     report "ProjMem : project path too long for a memory folder name; project memory disabled"
   else
     mkdir -p "$memory_dir" "$HOME_DIR/$(dirname "$memory_target")"

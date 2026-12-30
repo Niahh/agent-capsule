@@ -1422,12 +1422,18 @@ rm -rf "$CASE_DIR/tmp"
 
 # A project path too long to name a memory folder skips shared memory instead of failing.
 new_case project-path-too-long
-long_project="$CASE_DIR/$(printf 'p%.0s' {1..130})/$(printf 'q%.0s' {1..130})"
+long_project="$CASE_DIR/$(printf 'p%.0s' {1..100})/$(printf 'q%.0s' {1..100})"
 mkdir -p "$long_project"
 run_capsule --shell --session long-path "$long_project"
 assert_contains "$PODMAN_LOG" 'CALL=run'
 assert_not_contains "$PODMAN_LOG" '/home/dev/.claude/projects/'
 assert_contains "$OUTPUT" 'project memory'
+
+# Claude Code turns each character, not each byte, into one dash.
+new_case project-path-accents
+mkdir -p "$CASE_DIR/été"
+LC_ALL=C.UTF-8 run_capsule --shell --session accents "$CASE_DIR/été"
+assert_contains "$PODMAN_LOG" "-t-/memory"
 
 # Only the tools the launcher needs, with shasum and no sha256sum, as on macOS.
 new_case shasum-fallback
