@@ -349,50 +349,6 @@ resolve_file_path() { # path
   printf '%s/%s' "$(cd -- "$(dirname -- "$1")" && pwd)" "$(basename -- "$1")"
 }
 
-resolve_script_dir() {
-  local src="${BASH_SOURCE[0]}"
-  local dir
-
-  while [[ -h "$src" ]]; do
-    dir="$(cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd)"
-    src="$(readlink "$src")"
-    [[ "$src" != /* ]] && src="$dir/$src"
-  done
-
-  cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd
-}
-
-resolve_dockerfile() {
-  if [[ -n "${AGENT_CAPSULE_DOCKERFILE:-}" ]]; then
-    [[ -f "$AGENT_CAPSULE_DOCKERFILE" ]] || {
-      echo "Dockerfile not found: $AGENT_CAPSULE_DOCKERFILE" >&2
-      exit 1
-    }
-    printf '%s' "$AGENT_CAPSULE_DOCKERFILE"
-    return
-  fi
-
-  local script_dir
-  script_dir="$(resolve_script_dir)"
-
-  local candidates=(
-    "$script_dir/Dockerfile"
-    "$script_dir/../share/agent-capsule/Dockerfile"
-  )
-
-  local c
-  for c in "${candidates[@]}"; do
-    [[ -f "$c" ]] && {
-      printf '%s' "$c"
-      return
-    }
-  done
-
-  echo "Cannot find Dockerfile (looked in: ${candidates[*]})." >&2
-  echo "Set AGENT_CAPSULE_DOCKERFILE to point at it explicitly." >&2
-  exit 1
-}
-
 # Rebuildable caches in a session home. Transcripts, settings and go/bin stay.
 PRUNE_CACHE_PATHS=(.cache .npm go/pkg)
 
@@ -1295,7 +1251,24 @@ if [[ "$AUTH_LOGIN" != "1" ]]; then
   fi
 fi
 
-DOCKERFILE_SRC="$(resolve_dockerfile)"
+# In a checkout the Dockerfile sits beside the launcher, once installed in share/.
+DOCKERFILE_SRC="${AGENT_CAPSULE_DOCKERFILE:-}"
+if [[ -z "$DOCKERFILE_SRC" ]]; then
+  # Follow symlinks to the launcher by hand: readlink has no -f before macOS 12.3.
+  launcher="${BASH_SOURCE[0]}"
+  while [[ -L "$launcher" ]]; do
+    link="$(readlink "$launcher")"
+    [[ "$link" == /* ]] || link="$(dirname "$launcher")/$link"
+    launcher="$link"
+  done
+  script_dir="$(dirname "$launcher")"
+  DOCKERFILE_SRC="$script_dir/Dockerfile"
+  [[ -f "$DOCKERFILE_SRC" ]] || DOCKERFILE_SRC="$script_dir/../share/agent-capsule/Dockerfile"
+fi
+if [[ ! -f "$DOCKERFILE_SRC" ]]; then
+  echo "Dockerfile not found: $DOCKERFILE_SRC. Set AGENT_CAPSULE_DOCKERFILE to point at it." >&2
+  exit 1
+fi
 # The Dockerfile's directory is the build context, used in place: every install layout puts
 # what it copies beside it, and the repository's .dockerignore keeps the rest out. Every image
 # copies all of it, so an edit to any of it rebuilds, whatever this run selects.
