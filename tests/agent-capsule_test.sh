@@ -970,6 +970,7 @@ run_capsule --shell --session shared-auth "$ROOT_DIR"
 [[ ! -e "$CAPSULE_HOME/homes/shared-auth/.claude/.credentials.json" ]] || fail "the token was copied"
 assert_contains "$PODMAN_LOG" \
   "ARG=$auth_home/.claude/.credentials.json:/home/dev/.claude/.credentials.json"
+assert_not_contains "$PODMAN_LOG" ".credentials.json:ro"
 AGENT_CAPSULE_SHARE_AUTH=0 run_capsule --shell --session unshared-auth "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" '.credentials.json'
 [[ ! -e "$CAPSULE_HOME/homes/unshared-auth/.claude.json" ]] || fail "unshared auth was copied"
