@@ -4,6 +4,10 @@
 
 - `--prune-sessions` is gone. `--prune` lists every session that is not running, whatever its age, and removes
   them all once you confirm. `--prune-caches` still frees space by age and keeps the transcripts.
+- `--prune-caches` asks before it removes anything, like `--prune`, instead of only listing. `--yes` still skips the
+  question.
+- The worklog hook keeps its state in the container's `/tmp`. Nothing reads or prunes the old state any more, so
+  delete it: `rm -rf ~/.agent-capsule/homes/*/.cache/worklog ~/.agent-capsule/homes/*/.claude/worklog`.
 
 ## Upgrading from 0.4
 
@@ -27,44 +31,9 @@
 - golangci-lint is a tool now, so only images that list it have it. Add `golangci-lint` to
   `AGENT_CAPSULE_TOOLS` to keep it.
 
-## Upgrading from 0.3
-
-0.4 splits what the image holds from what a run turns on: the CLIs you list in
-`AGENT_CAPSULE_TOOLS` are built in, and `--with` only switches integrations, so it never
-rebuilds the image. A typical profile goes from
-
-```sh
-export AGENT_CAPSULE_WITH=superpowers,mcpvault,worklog,github,kubernetes
-export AGENT_CAPSULE_MOUNT_VAULT=1
-export AGENT_CAPSULE_VAULT="$HOME/Notes"
-```
-
-to
-
-```sh
-export AGENT_CAPSULE_TOOLS=gh,kubernetes
-export AGENT_CAPSULE_WITH=superpowers,vault,worklog,github
-export AGENT_CAPSULE_VAULT="$HOME/Notes"
-```
-
-- `kubernetes` and `talos` are tools now, not integrations. Move them from
-  `AGENT_CAPSULE_WITH` to `AGENT_CAPSULE_TOOLS`; in `--with` they fail and say so.
-- `github` and `gitlab` need their CLI in the image: add `gh` or `glab` to
-  `AGENT_CAPSULE_TOOLS`.
-- Each agent has its own image tag, `agent-capsule-dev:<agent>`. Remove the old one with
-  `podman rmi agent-capsule-dev:latest`.
-- `vault` and `ca` are integrations. Replace `AGENT_CAPSULE_MOUNT_VAULT=1` and
-  `mcpvault` with `vault` in `AGENT_CAPSULE_WITH`: `mcpvault` fails as unknown, and the
-  variable is no longer read. `--vault` and `--no-vault` still work for one run, and
-  now add to the list instead of replacing it.
-- anydoc works with every agent: its skill is linked like explain-diff's instead of
-  being loaded as a Claude plugin. `AGENT_CAPSULE_SKILLS_VERSION` is no longer read.
-- `--with` errors say "integration" instead of "extra tool": `Unknown integration: NAME`.
-- New, nothing to change: your own skills and Claude plugins under `~/.agent-capsule/`
-  ([Integrations](integrations.md#your-own-skills-and-plugins)), and `AGENT_CAPSULE_GH_USER`
-  for [profiles](profiles.md).
-
 ## Older versions
 
-The notes for upgrading from 0.2 and from 0.1 are in the
-[0.4.0 version of this file](https://github.com/Niahh/agent-capsule/blob/fa29c3b5d0fa23cb785f5eead254218fbbd7c5a3/docs/upgrading.md).
+The notes for upgrading from 0.3 are in the
+[0.5.0 version of this file](https://github.com/Niahh/agent-capsule/blob/f150344f0bcdb274472ea0bcf958de0c416da470/docs/upgrading.md),
+and those for 0.2 and 0.1 in the
+[0.4.0 version](https://github.com/Niahh/agent-capsule/blob/fa29c3b5d0fa23cb785f5eead254218fbbd7c5a3/docs/upgrading.md).
