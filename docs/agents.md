@@ -19,8 +19,7 @@ Their values are not placed in the Podman command line.
 
 The host's foreground process is podman, not the agent, so the launcher sets `HERDR_AGENT`
 to the agent's name, on podman and inside the capsule, for terminal tools that read it.
-A value already set, as a wrapper may pin it, is kept, and the startup lines show it when it
-differs from `--agent`.
+A value already set, as a wrapper may pin it, is kept.
 
 Differences under opencode: per-project memory is unavailable (it is a Claude Code
 mechanism), Superpowers and MCP servers use invocation-scoped configuration, and the

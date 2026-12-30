@@ -1002,7 +1002,6 @@ if has_extra vault; then
   }
   add_mount "$RESOLVED_VAULT" "$VAULT_DEST"
   report "Vault   : $RESOLVED_VAULT -> $VAULT_DEST (read-write)"
-  report "MCP     : mcpvault -> $VAULT_DEST (server 'obsidian')"
 fi
 
 # The session logs through the vault's MCP tools, so worklog needs the vault.
@@ -1071,8 +1070,6 @@ if [[ "$SHARED_MEMORY_ENABLED" == "1" ]]; then
     add_mount "$memory_dir" "/home/dev/$memory_target" "$SHARED_MEMORY_MODE"
     report "ProjMem : $memory_dir -> /home/dev/$memory_target (shared per-project, $SHARED_MEMORY_MODE)"
   fi
-elif [[ "$AGENT" != "claude" && "$AUTH_LOGIN" != "1" ]]; then
-  report "ProjMem : not supported by $AGENT"
 fi
 
 # Your own skills, for every agent, and Claude plugins, read from the state dir. Each skill
@@ -1512,21 +1509,14 @@ TTY_ARGS=(-i)
 # ----------------------------------------------------------------------------
 # Run
 # ----------------------------------------------------------------------------
-# HERDR_AGENT can be pinned by the wrapper; when it diverges from --agent,
-# show both rather than misreport what actually runs.
-agent_note=""
-[[ "$HERDR_AGENT" == "$AGENT" ]] || agent_note=" (HERDR_AGENT=$HERDR_AGENT)"
-echo ">> Agent   : $AGENT$agent_note"
+echo ">> Agent   : $AGENT"
 echo ">> Session : $SESSION_NAME"
 echo ">> State   : $HOME_DIR"
-echo ">> Auth    : $AUTH_HOME_DIR"
-extras_note="${EXTRAS//,/, }"
-echo ">> Extras  : ${extras_note:-none}"
+echo ">> Extras  : ${EXTRAS:-none}"
 echo ">> Tools   : ${TOOLS:-none}"
 echo ">> Image   : $IMAGE_REF"
 printf '%s\n' "${STATUS[@]}"
 
-[[ "$AUTH_LOGIN" == "1" ]] && echo ">> Mode    : auth login"
 [[ "$OFFLINE" == "1" ]] && echo ">> Network : disabled"
 # --shell runs bash instead, and the status says what would have run, in a form that
 # can be pasted: built from the same array, it cannot drift from it.

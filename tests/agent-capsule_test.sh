@@ -452,10 +452,10 @@ assert_not_contains "$PODMAN_LOG" ':/vault'
 # The shortcut flags edit the selection, never replace it.
 new_case vault-shortcut-keeps-list
 AGENT_CAPSULE_WITH=superpowers run_capsule --shell --session shortcut-keeps --vault="$VAULT_DIR" "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Extras  : superpowers, vault'
+assert_contains "$OUTPUT" '>> Extras  : superpowers,vault'
 AGENT_CAPSULE_TOOLS=gh AGENT_CAPSULE_WITH=superpowers \
   run_capsule --shell --session shortcut-keeps --with github --vault="$VAULT_DIR" "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Extras  : github, vault'
+assert_contains "$OUTPUT" '>> Extras  : github,vault'
 AGENT_CAPSULE_WITH=vault,worklog AGENT_CAPSULE_VAULT="$VAULT_DIR" \
   run_capsule --shell --session shortcut-keeps --no-vault "$ROOT_DIR"
 assert_contains "$OUTPUT" '>> Extras  : none'
@@ -1449,9 +1449,9 @@ printf '%s\n' codex > "$codex_home/.agent"
 run_capsule_fails --shell --session codex-owned "$ROOT_DIR"
 assert_contains "$OUTPUT" "was created by agent 'codex'"
 
-new_case herdr-agent-divergence
-HERDR_AGENT=codex run_capsule --shell --session herdr-divergence "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Agent   : claude (HERDR_AGENT=codex)'
+new_case herdr-agent-pinned
+HERDR_AGENT=codex run_capsule --shell --session herdr-pinned "$ROOT_DIR"
+assert_contains "$PODMAN_LOG" 'ARG=HERDR_AGENT=codex'
 
 # An unknown option or integration stops the launch before podman runs.
 new_case unknown-names
