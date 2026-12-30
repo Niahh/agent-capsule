@@ -45,20 +45,7 @@
           # The script looks for its Dockerfile at ../share/agent-capsule/
           # relative to its own (symlink-resolved) location, so the standard
           # prefix layout works unchanged.
-          installPhase = ''
-            runHook preInstall
-            install -Dm755 agent-capsule $out/bin/agent-capsule
-            install -Dm644 Dockerfile $out/share/agent-capsule/Dockerfile
-            install -Dm755 entrypoint.sh $out/share/agent-capsule/entrypoint.sh
-            install -Dm755 install-release.sh $out/share/agent-capsule/install-release.sh
-            mkdir -p $out/share/agent-capsule/plugins
-            cp -r plugins/worklog $out/share/agent-capsule/plugins/
-            install -Dm644 completions/agent-capsule.bash \
-              $out/share/bash-completion/completions/agent-capsule
-            install -Dm644 completions/_agent-capsule \
-              $out/share/zsh/site-functions/_agent-capsule
-            runHook postInstall
-          '';
+          installFlags = [ "PREFIX=$(out)" ];
 
           # podman is intentionally not pinned here: rootless Podman needs
           # host-level configuration (subuid/subgid, storage), so the host's
