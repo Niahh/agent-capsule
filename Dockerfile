@@ -58,13 +58,9 @@ RUN npm install -g "@bitbonsai/mcpvault@${MCPVAULT_VERSION:-latest}" \
 # then put the tagged checkout on a real branch for the local marketplace clone.
 # Under --keep-id the user does not own the clone, and git checks a local clone's source at its .git.
 ARG SUPERPOWERS_VERSION=""
-RUN superpowers_ref="${SUPERPOWERS_VERSION:-latest}" \
-    && if [ "$superpowers_ref" = latest ]; then \
-      release_url="$(curl -sSfL -o /dev/null -w '%{url_effective}' \
-        https://github.com/obra/superpowers/releases/latest)" \
-      && superpowers_ref="${release_url##*/}"; \
-    fi \
-    && git clone --depth 1 --branch "$superpowers_ref" \
+RUN superpowers_ref="${SUPERPOWERS_VERSION:-$(curl -sSfL -o /dev/null -w '%{url_effective}' \
+      https://github.com/obra/superpowers/releases/latest)}" \
+    && git clone --depth 1 --branch "${superpowers_ref##*/}" \
       https://github.com/obra/superpowers.git /opt/superpowers/source \
     && git -C /opt/superpowers/source checkout -B main \
     && git config --system --add safe.directory /opt/superpowers/source/.git

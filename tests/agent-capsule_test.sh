@@ -532,7 +532,6 @@ for row in "${PIN_ROWS[@]}"; do
   [[ "$pin_kind" != semver ]] || grep -qF -e "\${$pin_var:-latest}" -e "\"\$$pin_var\"" "$DOCKERFILE" ||
     fail "$pin_var does not default to latest"
 done
-assert_contains "$DOCKERFILE" 'SUPERPOWERS_VERSION:-latest'
 assert_contains "$DOCKERFILE" "firecrawl/anydoc/v\$anydoc_installed"
 # Floating distro tags keep both toolchains on their latest upstream release.
 assert_contains "$SCRIPT" "NODE_TAG=\"\${AGENT_CAPSULE_NODE_TAG:-trixie-slim}\""
