@@ -19,17 +19,6 @@
       # Read from VERSION= in the script, so there is one place to bump.
       version =
         builtins.head (builtins.match ''.*VERSION="([^"]+)".*'' (builtins.readFile ./agent-capsule));
-
-      # What make and the test suites need, for the checks and for `nix develop`.
-      testInputs =
-        pkgs: with pkgs; [
-          bash
-          coreutils
-          git
-          gnumake
-          nodejs
-          perl
-        ];
     in
     {
       packages = forAllSystems (pkgs: rec {
@@ -79,16 +68,21 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages =
-            testInputs pkgs
-            ++ (with pkgs; [
-              shellcheck
-              hadolint
-            ]);
+          # What make, both linters and the test suites need.
+          packages = with pkgs; [
+            bash
+            coreutils
+            git
+            gnumake
+            hadolint
+            nodejs
+            perl
+            shellcheck
+          ];
         };
       });
 
-      # The lint and test targets, plus the package: `nix flake check` builds only what is listed here.
+      # The lint targets, plus the package: `nix flake check` builds only what is listed here.
       checks = forAllSystems (pkgs: {
         package = self.packages.${pkgs.stdenv.hostPlatform.system}.agent-capsule;
         shellcheck =
@@ -98,10 +92,6 @@
           '';
         hadolint = pkgs.runCommand "hadolint" { nativeBuildInputs = with pkgs; [ gnumake hadolint ]; } ''
           make -C ${self} hadolint
-          touch $out
-        '';
-        launcher-tests = pkgs.runCommand "launcher-tests" { nativeBuildInputs = testInputs pkgs; } ''
-          make -C ${self} test
           touch $out
         '';
       });

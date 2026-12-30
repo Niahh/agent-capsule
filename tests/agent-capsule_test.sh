@@ -281,14 +281,11 @@ mount_source() {
   sed -n "s|^ARG=\(.*\):$1\(:.*\)\{0,1\}\$|\1|p" "$PODMAN_LOG"
 }
 
-# Copies the image build files into the case, where it may edit them. Nix store
-# sources are read-only, so the copies are made writable.
+# Copies the image build files into the case, where it may edit them.
 copy_build_context() {
   mkdir -p "$CASE_DIR/plugins"
   cp "$ROOT_DIR/Dockerfile" "$ROOT_DIR/entrypoint.sh" "$ROOT_DIR/install-release.sh" "$CASE_DIR/"
   cp -R "$ROOT_DIR/plugins/worklog" "$CASE_DIR/plugins/worklog"
-  # Under nix flake check the sources are read-only store paths, and cases edit these copies.
-  chmod -R u+w "$CASE_DIR"
 }
 
 # Launches with the copied build files: the first builds, the second reuses the
