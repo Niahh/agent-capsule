@@ -51,8 +51,7 @@ Notes:
   project. The shell does not expand `~`
   after `=`, so write `--vault="$HOME/Work"`.
 - Claude Code receives the server through `--mcp-config`, so a project's own `.mcp.json`
-  still loads. OpenCode receives the
-  server through invocation-scoped configuration, so user config files stay intact.
+  still loads. OpenCode receives the server through invocation-scoped configuration, so user config files stay intact.
   Codex receives configuration overrides layered over its existing `config.toml`.
 
 ## Work log in Obsidian
@@ -110,8 +109,8 @@ agent-capsule -m ~/.kube/config:/home/dev/.kube/config:ro \
   -m ~/.talos/config:/home/dev/.talos/config:ro .
 ```
 
-To mount the configs in every session as well, see
-[Persistent defaults](configuration.md#persistent-defaults).
+To mount the configs in every session as well, wrap the launcher in a shell function, as
+[Profiles](profiles.md) does.
 
 The cluster must be reachable from the container, so these commands fail under
 `--offline`. A kubeconfig that calls an exec credential plugin also needs that plugin
@@ -229,8 +228,8 @@ agent-capsule --with ca .
   session ends deletes the copy. Without `$XDG_RUNTIME_DIR`, as on macOS, the copy is
   in `$TMPDIR` instead, which is on disk.
 - The entrypoint writes a bundle of the system CAs plus yours next to them, and
-  points `SSL_CERT_FILE` (curl, and Go tools such as `gh` and `kubectl`),
-  `GIT_SSL_CAINFO` (git) and `NODE_EXTRA_CA_CERTS` (Node) at it. `/etc` is not
+  points `SSL_CERT_FILE` (curl, and Go tools such as `gh` and `kubectl`) and
+  `GIT_SSL_CAINFO` (git) at it, and `NODE_EXTRA_CA_CERTS` (Node) at yours alone. `/etc` is not
   changed, so this works as root and under `--keep-id`.
 - A client that reads none of these, or ships its own CA list, does not trust the CA.
 
