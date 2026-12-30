@@ -288,21 +288,6 @@ copy_build_context() {
   cp -R "$ROOT_DIR/plugins/worklog" "$CASE_DIR/plugins/worklog"
 }
 
-# Launches with the copied build files: the first builds, the second reuses the
-# image, and after FILE is edited the third builds again.
-assert_edit_rebuilds() { # file launcher-args...
-  local file="$1"
-  shift
-
-  AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule "$@"
-  assert_contains "$PODMAN_LOG" 'CALL=build'
-  AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule "$@"
-  assert_not_contains "$PODMAN_LOG" 'CALL=build'
-  printf '\n' >> "$file"
-  AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" run_capsule "$@"
-  assert_contains "$PODMAN_LOG" 'CALL=build'
-}
-
 # git, configured as the last run configured it, must send HOST's SSH remotes over
 # HTTPS and ask CLI, gh or glab, for the password.
 assert_git_via_https() { # host cli
@@ -1109,14 +1094,19 @@ mkdir -p "$hidden_project"
 run_capsule --shell "$hidden_project"
 assert_contains "$OUTPUT" '>> Session : dotfiles-'
 
-# Editing the entrypoint must invalidate the image, or a fix to it never ships.
-new_case entrypoint-in-bundle-hash
+# Editing any file the image copies must rebuild it, or a fix to it never ships.
+new_case context-in-bundle-hash
 copy_build_context
-assert_edit_rebuilds "$CASE_DIR/entrypoint.sh" --shell --session entrypoint-hash "$ROOT_DIR"
-
-new_case install-release-in-bundle-hash
-copy_build_context
-assert_edit_rebuilds "$CASE_DIR/install-release.sh" --shell --session install-release-hash "$ROOT_DIR"
+export AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile"
+run_capsule --shell --session context-hash "$ROOT_DIR"
+for context_file in Dockerfile entrypoint.sh install-release.sh plugins/worklog/procedure.md; do
+  run_capsule --shell --session context-hash "$ROOT_DIR"
+  assert_not_contains "$PODMAN_LOG" 'CALL=build'
+  printf '\n' >> "$CASE_DIR/$context_file"
+  run_capsule --shell --session context-hash "$ROOT_DIR"
+  assert_contains "$PODMAN_LOG" 'CALL=build'
+done
+unset AGENT_CAPSULE_DOCKERFILE
 
 new_case worklog-procedure-default
 run_capsule --with worklog --vault="$VAULT_DIR" --session worklog-on "$ROOT_DIR"
@@ -1177,18 +1167,6 @@ new_case worklog-codex-dropped
 AGENT_CAPSULE_WITH=vault,worklog \
   run_capsule --agent codex --vault="$VAULT_DIR" --shell --session worklog-drop "$ROOT_DIR"
 assert_contains "$OUTPUT" ">> Extras  : dropping 'worklog' (unsupported by agent codex)"
-
-# The plugin ships in the image, so editing it has to invalidate the image.
-new_case worklog-in-bundle-hash
-copy_build_context
-assert_edit_rebuilds "$CASE_DIR/plugins/worklog/procedure.md" \
-  --with worklog --vault="$VAULT_DIR" --shell --session worklog-hash "$ROOT_DIR"
-
-# Every image copies the plugin, so editing it rebuilds a run without worklog too.
-printf '\n' >> "$CASE_DIR/plugins/worklog/procedure.md"
-AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" \
-  run_capsule --with none --shell --session worklog-unselected "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
 
 # The build reads the Dockerfile's own directory in place, since it is read-only in the Nix store.
 new_case build-in-place
