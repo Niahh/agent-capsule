@@ -22,7 +22,7 @@
 #   --no-shared-memory     disable Claude project memory
 #   --build                rebuild the image from scratch
 #   --prune                list every session not running, then ask to remove them all
-#   --prune-caches[=DAYS]  list caches of sessions idle 30+ days, or DAYS
+#   --prune-caches[=DAYS]  same for the caches of sessions idle 30+ days, or DAYS
 #   --yes                  remove what a prune flag lists, without asking
 #   --versions             print each tool pin and the variable that sets it
 #   --version              print the launcher version
@@ -343,25 +343,22 @@ resolve_file_path() { # path
   printf '%s/%s' "$(cd -- "$(dirname -- "$1")" && pwd)" "$(basename -- "$1")"
 }
 
-# Rebuildable caches in a session home. Transcripts, settings and go/bin stay.
-PRUNE_CACHE_PATHS=(.cache .npm go/pkg)
+# Sets PRUNE_PATHS to what the prune flag removes from a home: all of it, or the rebuildable
+# caches of one where nothing changed in PRUNE_DAYS days. Every launch refreshes .agent, so
+# it counts as a change. Transcripts, settings and go/bin stay.
+prune_paths() { # home
+  local path
 
-path_mtime() {
-  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"
-}
-
-# The newest top-level file: the launcher refreshes .agent on every start, and
-# claude rewrites .claude.json while it runs. Directory times move when pruning
-# empties them, so they do not count as use.
-home_last_used() { # home
-  local newest=0
-  local entry mtime
-
-  while IFS= read -r -d '' entry; do
-    mtime="$(path_mtime "$entry")"
-    [[ "$mtime" -le "$newest" ]] || newest="$mtime"
-  done < <(find "$1" -mindepth 1 -maxdepth 1 ! -type d -print0)
-  printf '%s' "$newest"
+  PRUNE_PATHS=()
+  if [[ "$PRUNE_TARGET" == "--prune" ]]; then
+    PRUNE_PATHS=("$1")
+  elif [[ -z "$(find "$1" ! -type d -mmin "-$((PRUNE_DAYS * 1440))" -print -quit)" ]]; then
+    for path in .cache .npm go/pkg; do
+      # A symlinked go/ would lead go/pkg out of the home.
+      [[ "$path" != */* || ! -L "$1/${path%/*}" ]] || continue
+      [[ ! -e "$1/$path" && ! -L "$1/$path" ]] || PRUNE_PATHS+=("$1/$path")
+    done
+  fi
 }
 
 # Go leaves its module cache read-only, which rm -rf cannot empty. find does not
@@ -387,21 +384,29 @@ running_sessions() {
   }
 }
 
-prune_stopped_sessions() {
+prune() {
+  local what="sessions not running"
+  local question="Remove them all, transcripts included?"
   local total=0
   local failed=0
   local answer=""
-  local running home name size
+  local running home name size path
   local -a homes=()
 
+  if [[ "$PRUNE_TARGET" == "--prune-caches" ]]; then
+    what="caches of sessions idle $PRUNE_DAYS+ days"
+    question="Remove them all?"
+  fi
   running="$(running_sessions)" || exit 1
-  echo ">> Prune   : sessions not running (size, name)"
+  echo ">> Prune   : $what (size, name)"
   for home in "$STATE_DIR/homes"/*; do
     [[ -d "$home" && ! -L "$home" ]] || continue
     name="${home##*/}"
     ! grep -qixF -- "$name" <<<"$running" || continue
+    prune_paths "$home"
+    [[ "${#PRUNE_PATHS[@]}" -gt 0 ]] || continue
     # du fails on an unreadable entry, and its partial sum is still worth showing.
-    size="$(du -sk "$home" | awk '{ print $1 }')" || true
+    size="$(du -sk "${PRUNE_PATHS[@]}" | awk '{ sum += $1 } END { print sum + 0 }')" || true
     printf '   %7s  %s\n' "$(human_size "$size")" "$name"
     homes+=("$home")
     total=$((total + size))
@@ -414,7 +419,7 @@ prune_stopped_sessions() {
 
   if [[ "$PRUNE_YES" == "0" ]]; then
     # Without an answer, as when stdin is closed, nothing is removed.
-    read -rp "Remove them all, transcripts included? [y/N] " answer || true
+    read -rp "$question [y/N] " answer || true
     [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]] || {
       echo "Nothing removed."
       return
@@ -427,78 +432,18 @@ prune_stopped_sessions() {
     running="$(running_sessions)" || exit 1
     if grep -qixF -- "$name" <<<"$running"; then
       echo ">> Skip    : $name (running)"
-    elif remove_tree "$home"; then
-      echo ">> Removed : $name"
-    else
-      echo "Could not remove $home." >&2
-      failed=1
-    fi
-  done
-  [[ "$failed" == "0" ]] || exit 1
-}
-
-prune_caches() {
-  local mode="dry run"
-  local count=0
-  local total=0
-  local failed=0
-  local running now home name idle_days size path ok
-  local -a targets
-
-  [[ "$PRUNE_YES" == "1" ]] && mode="removing"
-
-  running="$(running_sessions)" || exit 1
-
-  echo ">> Prune   : caches of sessions idle $PRUNE_DAYS+ days ($mode)"
-  now="$(date +%s)"
-  for home in "$STATE_DIR/homes"/*; do
-    [[ -d "$home" && ! -L "$home" ]] || continue
-    name="${home##*/}"
-    idle_days=$(((now - $(home_last_used "$home")) / 86400))
-    [[ "$idle_days" -ge "$PRUNE_DAYS" ]] || continue
-    # Codex and OpenCode write only below the top level, so check the whole tree.
-    [[ -z "$(find "$home" ! -type d -mmin "-$((PRUNE_DAYS * 1440))" -print -quit)" ]] || continue
-    if grep -qixF -- "$name" <<<"$running"; then
-      echo ">> Skip    : $name (running)"
       continue
     fi
-
-    targets=()
-    for path in "${PRUNE_CACHE_PATHS[@]}"; do
-      # A symlinked go/ would lead go/pkg out of the home.
-      [[ "$path" != */* || ! -L "$home/${path%/*}" ]] || continue
-      [[ -e "$home/$path" || -L "$home/$path" ]] && targets+=("$home/$path")
+    prune_paths "$home"
+    for path in "${PRUNE_PATHS[@]}"; do
+      if remove_tree "$path"; then
+        echo ">> Removed : ${path#"$STATE_DIR/homes/"}"
+      else
+        echo "Could not remove $path." >&2
+        failed=1
+      fi
     done
-    [[ "${#targets[@]}" -gt 0 ]] || continue
-
-    # du fails on an unreadable entry, and its partial sum is still worth showing.
-    size="$(du -sk "${targets[@]}" | awk '{ sum += $1 } END { print sum + 0 }')" || true
-    printf '   %5sd %7s  %s\n' "$idle_days" "$(human_size "$size")" "$name"
-
-    ok=1
-    if [[ "$PRUNE_YES" == "1" ]]; then
-      for path in "${targets[@]}"; do
-        remove_tree "$path" || {
-          echo "Could not remove $path." >&2
-          ok=0
-        }
-      done
-    fi
-    if [[ "$ok" == "1" ]]; then
-      count=$((count + 1))
-      total=$((total + size))
-    else
-      failed=1
-    fi
   done
-
-  if [[ "$PRUNE_YES" == "1" ]]; then
-    echo ">> Freed   : $(human_size "$total") from $count session(s)"
-  elif [[ "$count" -gt 0 ]]; then
-    echo ">> Total   : $(human_size "$total") in $count session(s). Rerun with --yes to remove."
-  else
-    echo ">> Total   : nothing to prune"
-  fi
   [[ "$failed" == "0" ]] || exit 1
 }
 
@@ -699,11 +644,7 @@ if [[ -n "$PRUNE_TARGET" ]]; then
     echo "$PRUNE_TARGET covers every session; drop --session and project arguments." >&2
     exit 1
   fi
-  if [[ "$PRUNE_TARGET" == "--prune" ]]; then
-    prune_stopped_sessions
-  else
-    prune_caches
-  fi
+  prune
   exit 0
 fi
 if [[ "$PRUNE_YES" == "1" ]]; then

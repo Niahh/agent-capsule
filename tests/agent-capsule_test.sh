@@ -1570,8 +1570,8 @@ make_session_home idle-home 40
 run_capsule --prune --yes
 [[ ! -e "$CAPSULE_HOME/homes/idle-home" ]] || fail "--prune --yes kept a session"
 
-# Without --yes, --prune-caches only reports. Homes with nothing to free are not listed.
-new_case prune-caches-dry-run-then-yes
+# --prune-caches asks too. Homes with nothing to free are not listed.
+new_case prune-caches
 make_session_home idle-home 40
 make_session_home recent-home 1
 make_session_home running-home 40
@@ -1579,11 +1579,11 @@ printf '%s\n' running-home > "$CASE_DIR/running"
 mkdir -p "$CAPSULE_HOME/homes/no-caches"
 printf 'claude\n' > "$CAPSULE_HOME/homes/no-caches/.agent"
 find "$CAPSULE_HOME/homes/no-caches" -maxdepth 1 -exec touch -t "$(days_ago_stamp 40)" {} +
-run_capsule --prune-caches
+run_capsule --prune-caches <<<n
 assert_contains "$OUTPUT" 'idle-home'
 assert_not_contains "$OUTPUT" 'recent-home'
 assert_not_contains "$OUTPUT" 'no-caches'
-[[ -d "$CAPSULE_HOME/homes/idle-home/.cache" ]] || fail "dry run removed caches"
+[[ -d "$CAPSULE_HOME/homes/idle-home/.cache" ]] || fail "caches were removed on a no"
 assert_not_contains "$PODMAN_LOG" 'CALL=build'
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
@@ -1605,7 +1605,7 @@ done
 new_case prune-deep-write
 make_session_home deep-write 40
 touch "$CAPSULE_HOME/homes/deep-write/.claude/projects/p/s.jsonl"
-run_capsule --prune-caches
+run_capsule --prune-caches <<<n
 assert_not_contains "$OUTPUT" 'deep-write'
 
 # A symlinked go/ must not lead --prune-caches out of the home.
@@ -1625,9 +1625,9 @@ run_capsule --prune-caches --yes
 
 new_case prune-days-threshold
 make_session_home ten-days 10
-run_capsule --prune-caches
+run_capsule --prune-caches <<<n
 assert_not_contains "$OUTPUT" 'ten-days'
-run_capsule --prune-caches=7
+run_capsule --prune-caches=7 <<<n
 assert_contains "$OUTPUT" 'ten-days'
 
 # --prune lists every session that is not running, whatever its age, and only a yes removes them.
