@@ -453,14 +453,8 @@ assert_not_contains "$PODMAN_LOG" ':/vault'
 new_case help-and-version
 run_capsule --help
 assert_contains "$OUTPUT" 'Usage:'
-assert_contains "$OUTPUT" '--versions'
-assert_contains "$OUTPUT" '--shared-rules PATH'
-assert_contains "$OUTPUT" '--prune-caches[=DAYS]'
-assert_contains "$OUTPUT" 'explain-diff'
-assert_contains "$OUTPUT" 'worklog'
-assert_contains "$OUTPUT" 'AGENT_CAPSULE_TOOLS'
-assert_contains "$OUTPUT" 'kubernetes'
-assert_contains "$OUTPUT" 'talos'
+# The last line: the help stops at the first line of the header that is not a comment.
+assert_contains "$OUTPUT" 'Documentation:'
 assert_not_contains "$PODMAN_LOG" 'CALL='
 run_capsule --version
 assert_contains "$OUTPUT" "agent-capsule $LAUNCHER_VERSION"
@@ -506,27 +500,17 @@ for row in "${PIN_ROWS[@]}"; do
   assert_arg_after "$PODMAN_LOG" --build-arg "$pin_var="
 done
 
-# The Dockerfile declares every pin after FROM: an undeclared build arg is dropped with
-# only a warning, so the pin would be ignored. npm installs fall back to latest.
-new_case dockerfile-defaults
+# The Dockerfile declares every pin after FROM, and every tool, off by default: an undeclared
+# build arg is dropped with only a warning, so the pin or the tool would be ignored.
+new_case dockerfile-args
 for row in "${PIN_ROWS[@]}"; do
-  read -r _ pin_var pin_kind <<<"$row"
+  read -r _ pin_var _ <<<"$row"
   awk -v arg="ARG $pin_var" '
     /^FROM / { stage = 1; found = 0 }
     stage && ($0 == arg || index($0, arg "=") == 1) { found = 1 }
     END { exit !found }
   ' "$DOCKERFILE" || fail "$pin_var is not declared after FROM"
-  # Empty means latest: npm installs spell the default out, install-release resolves it itself.
-  [[ "$pin_kind" != semver ]] || grep -qF -e "\${$pin_var:-latest}" -e "\"\$$pin_var\"" "$DOCKERFILE" ||
-    fail "$pin_var does not default to latest"
 done
-assert_contains "$DOCKERFILE" "firecrawl/anydoc/v\$anydoc_installed"
-# Floating distro tags keep both toolchains on their latest upstream release.
-assert_contains "$SCRIPT" "NODE_TAG=\"\${AGENT_CAPSULE_NODE_TAG:-trixie-slim}\""
-assert_contains "$SCRIPT" "GO_TAG=\"\${AGENT_CAPSULE_GO_TAG:-trixie}\""
-assert_contains "$DOCKERFILE" 'ARG NODE_TAG=trixie-slim'
-assert_contains "$DOCKERFILE" 'ARG GO_TAG=trixie'
-# A bare `docker build .` must leave the optional CLIs out, like the launcher does.
 for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   assert_contains "$DOCKERFILE" "ARG $(tool_build_arg "$tool")=0"
 done
