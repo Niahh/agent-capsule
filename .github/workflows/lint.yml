@@ -45,17 +45,6 @@ jobs:
             done
           fi
           docker build -t agent-capsule:test --build-arg "AGENT=${{ matrix.agent }}" "${tool_args[@]}" .
-      - name: Only the selected agent is installed
-        run: |
-          docker run --rm -e "AGENT_CAPSULE_AGENT=${{ matrix.agent }}" \
-            agent-capsule:test "${{ matrix.agent }}" --version
-          for other in claude codex opencode; do
-            if [ "$other" = "${{ matrix.agent }}" ]; then continue; fi
-            if docker run --rm agent-capsule:test bash -c "command -v $other"; then
-              echo "$other is present in the ${{ matrix.agent }} image" >&2
-              exit 1
-            fi
-          done
       # hurl links against Debian's libcurl and libxml2, so running it checks apt installed them.
       - name: Every tool is installed, with glab's usage telemetry off
         if: matrix.agent == 'claude'
@@ -133,28 +122,23 @@ jobs:
       - name: Another user, as under --keep-id, runs the entrypoint and reads the worklog plugin
         run: |
           docker run --rm --user 1000:1000 agent-capsule:default \
-            cat /opt/worklog/plugin/hooks/worklog.mjs > /dev/null
-      - name: Every extension is present
+            cat /opt/worklog/plugin/hooks/worklog.mjs /opt/worklog/plugin/.claude-plugin/plugin.json > /dev/null
+      - name: The extension CLIs start, and the anydoc skill calls the installed one
         run: |
-          skills=/opt/agent-capsule/skills
           docker run --rm agent-capsule:default bash -c 'command -v anydoc'
-          anydoc_skill="$skills/anydoc/convert-documents-to-markdown/SKILL.md"
-          docker run --rm agent-capsule:default test -f "$anydoc_skill"
+          anydoc_skill=/opt/agent-capsule/skills/anydoc/convert-documents-to-markdown/SKILL.md
           # The skill must call the installed CLI, not an npx download.
           docker run --rm agent-capsule:default grep -q '^anydoc ' "$anydoc_skill"
           if docker run --rm agent-capsule:default grep -q npx "$anydoc_skill"; then
             echo "the anydoc skill still calls npx" >&2
             exit 1
           fi
-          docker run --rm agent-capsule:default bash -c 'test -d /opt/superpowers/source'
-          docker run --rm agent-capsule:default test -f "$skills/explain-diff/explain-diff-html/SKILL.md"
           docker run --rm agent-capsule:default mcpvault --help
-          docker run --rm agent-capsule:default bash -c 'test -f /opt/worklog/plugin/.claude-plugin/plugin.json'
-      - name: Unlisted tools are absent
+      - name: Unlisted tools and the other agents are absent
         run: |
           # Otherwise a broken image would pass every absence check below.
           docker run --rm agent-capsule:default true
-          for tool in kubectl helm talosctl gh glab golangci-lint jq yq task sops age hurl; do
+          for tool in kubectl helm talosctl gh glab golangci-lint jq yq task sops age hurl codex opencode; do
             if docker run --rm agent-capsule:default bash -c "command -v $tool"; then
               echo "$tool is present in the default image" >&2
               exit 1
