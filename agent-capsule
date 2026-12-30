@@ -1435,23 +1435,12 @@ claude_integrations() {
   for name in "${USER_PLUGINS[@]}"; do
     AGENT_RUN_ARGS+=(--plugin-dir "/opt/agent-capsule/user-plugins/$name")
   done
-  # A file in the session home, rewritten on every run since the vault destination can
-  # change. Not --strict-mcp-config: a project's own .mcp.json must keep working.
-  # The capsule can write there too, so a link it left must be replaced, never followed onto
-  # the host. noclobber refuses one planted again between rm and cat by a running capsule.
+  # Not --strict-mcp-config: a project's own .mcp.json must keep working. The = form, or
+  # claude would read a prompt that follows as one more config.
   if has_extra vault; then
-    rm -f "$HOME_DIR/.mcp-servers.json"
-    (set -C && cat > "$HOME_DIR/.mcp-servers.json") <<MCPCONFIG
-{
-  "mcpServers": {
-    "obsidian": {
-      "command": "mcpvault",
-      "args": ["$VAULT_DEST"]
-    }
-  }
-}
-MCPCONFIG
-    AGENT_RUN_ARGS+=(--mcp-config /home/dev/.mcp-servers.json)
+    AGENT_RUN_ARGS+=(
+      "--mcp-config={\"mcpServers\":{\"obsidian\":{\"command\":\"mcpvault\",\"args\":[\"$VAULT_DEST\"]}}}"
+    )
   fi
 }
 

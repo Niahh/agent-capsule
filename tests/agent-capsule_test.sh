@@ -1111,7 +1111,7 @@ AGENT_CAPSULE_SHARE_AUTH=0 run_capsule --shell --session unshared-auth "$ROOT_DI
 assert_not_contains "$PODMAN_LOG" '.credentials.json'
 [[ ! -e "$CAPSULE_HOME/homes/unshared-auth/.claude.json" ]] || fail "unshared auth was copied"
 
-# The vault brings its MCP server, which reaches each agent its own way: a config file
+# The vault brings its MCP server, which reaches each agent its own way: --mcp-config
 # for claude, -c overrides for codex, inline configuration for opencode.
 new_case vault-per-agent
 for agent in claude codex opencode; do
@@ -1120,8 +1120,9 @@ for agent in claude codex opencode; do
   assert_contains "$PODMAN_LOG" "ARG=$VAULT_DIR:/vault"
   case "$agent" in
     claude)
-      assert_arg_after "$PODMAN_LOG" --mcp-config /home/dev/.mcp-servers.json
-      assert_contains "$CAPSULE_HOME/homes/vault-claude/.mcp-servers.json" '"args": ["/vault"]'
+      # The = form: claude reads every word after a bare --mcp-config as a config, prompt included.
+      assert_contains "$PODMAN_LOG" \
+        'ARG=--mcp-config={"mcpServers":{"obsidian":{"command":"mcpvault","args":["/vault"]}}}'
       ;;
     codex)
       assert_arg_after "$PODMAN_LOG" -c 'mcp_servers.obsidian.command="mcpvault"'
@@ -1130,11 +1131,6 @@ for agent in claude codex opencode; do
     opencode) assert_contains "$PODMAN_LOG" "OPENCODE_CONFIG_CONTENT={$opencode_mcp}" ;;
   esac
 done
-# The capsule can leave a link at the config file: the next run must not write through it.
-printf 'host file\n' > "$CASE_DIR/victim"
-ln -sf "$CASE_DIR/victim" "$CAPSULE_HOME/homes/vault-claude/.mcp-servers.json"
-AGENT_CAPSULE_WITH=vault AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --session vault-claude "$ROOT_DIR"
-[[ "$(<"$CASE_DIR/victim")" == 'host file' ]] || fail "the MCP config was written through a link"
 
 # Without the vault, nothing is mounted and no MCP server is registered.
 new_case vault-off

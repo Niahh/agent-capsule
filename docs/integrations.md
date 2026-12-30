@@ -50,8 +50,8 @@ Notes:
   `--vault` requires `AGENT_CAPSULE_VAULT`, and `--vault ~/dir` reads `~/dir` as the
   project. The shell does not expand `~`
   after `=`, so write `--vault="$HOME/Work"`.
-- The generated config goes to the session home and reaches Claude Code through
-  `--mcp-config`, so a project's own `.mcp.json` still loads. OpenCode receives the
+- Claude Code receives the server through `--mcp-config`, so a project's own `.mcp.json`
+  still loads. OpenCode receives the
   server through invocation-scoped configuration, so user config files stay intact.
   Codex receives configuration overrides layered over its existing `config.toml`.
 
