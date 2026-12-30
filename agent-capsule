@@ -1026,6 +1026,45 @@ if has_extra worklog; then
   fi
 fi
 
+# Extra mounts: SRC[:DEST][:ro] -> -v SRC:DEST[:opts]
+for spec in "${MOUNT_SPECS[@]}"; do
+  src="${spec%%:*}"
+  rest="${spec#"$src"}"
+  rest="${rest#:}"
+
+  mode=read-write
+  if [[ "$rest" == *:ro || "$rest" == "ro" ]]; then
+    mode=read-only
+    rest="${rest%ro}"
+    rest="${rest%:}"
+  fi
+
+  dest="$rest"
+
+  [[ -e "$src" ]] || {
+    echo "Mount source not found: $src" >&2
+    exit 1
+  }
+  # Absolute, since podman reads a relative source as a volume name.
+  if [[ -d "$src" ]]; then
+    src="$(cd -P "$src" && pwd)"
+  else
+    src="$(cd -P "$(dirname "$src")" && pwd)/${src##*/}"
+  fi
+
+  if [[ -z "$dest" ]]; then
+    dest="/mnt/$(basename "$src")"
+  fi
+
+  if [[ "$dest" != /* ]]; then
+    echo "Mount destination must be absolute: $dest" >&2
+    exit 1
+  fi
+
+  add_mount "$src" "$dest" "$mode"
+  report "Mount   : $src  ->  $dest ($mode)"
+done
+
 mkdir -p "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR"
 chmod 700 "$STATE_DIR" "$AUTH_ROOT_DIR" "$AUTH_HOME_DIR" "$HOME_DIR" 2>/dev/null || true
 
@@ -1104,45 +1143,6 @@ if [[ "$AUTH_LOGIN" != "1" && "$AGENT" == "claude" ]]; then
     report "Plugins : $name"
   done
 fi
-
-# Extra mounts: SRC[:DEST][:ro] -> -v SRC:DEST[:opts]
-for spec in "${MOUNT_SPECS[@]}"; do
-  src="${spec%%:*}"
-  rest="${spec#"$src"}"
-  rest="${rest#:}"
-
-  mode=read-write
-  if [[ "$rest" == *:ro || "$rest" == "ro" ]]; then
-    mode=read-only
-    rest="${rest%ro}"
-    rest="${rest%:}"
-  fi
-
-  dest="$rest"
-
-  [[ -e "$src" ]] || {
-    echo "Mount source not found: $src" >&2
-    exit 1
-  }
-  # Absolute, since podman reads a relative source as a volume name.
-  if [[ -d "$src" ]]; then
-    src="$(cd -P "$src" && pwd)"
-  else
-    src="$(cd -P "$(dirname "$src")" && pwd)/${src##*/}"
-  fi
-
-  if [[ -z "$dest" ]]; then
-    dest="/mnt/$(basename "$src")"
-  fi
-
-  if [[ "$dest" != /* ]]; then
-    echo "Mount destination must be absolute: $dest" >&2
-    exit 1
-  fi
-
-  add_mount "$src" "$dest" "$mode"
-  report "Mount   : $src  ->  $dest ($mode)"
-done
 
 # Keep the working directory identical to its host path so Git worktree
 # metadata remains portable across the bind boundary. /workspace remains as a

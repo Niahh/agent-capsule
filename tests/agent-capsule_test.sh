@@ -1050,6 +1050,11 @@ assert_contains "$OUTPUT" '--with requires a list of integrations'
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
 new_case file-mount
+# A bad source stops the launch before a build that can take minutes, and leaves no session home.
+run_capsule_fails --shell --session bad-mount --mount "$CASE_DIR/typo" "$ROOT_DIR"
+assert_contains "$OUTPUT" "Mount source not found: $CASE_DIR/typo"
+assert_not_contains "$PODMAN_LOG" 'CALL='
+[[ ! -e "$CAPSULE_HOME/homes/bad-mount" ]] || fail "the session home was created"
 mount_file="$CASE_DIR/tool.conf"
 printf '%s\n' setting > "$mount_file"
 run_capsule --shell --session file-mount --mount "$mount_file:/etc/tool.conf:ro" "$ROOT_DIR"
@@ -1175,6 +1180,21 @@ AGENT_CAPSULE_DOCKERFILE="$CASE_DIR/Dockerfile" \
   run_capsule --build --shell --session build-in-place "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" -f "$CASE_DIR/Dockerfile"
 grep -qxF "ARG=$CASE_DIR" "$PODMAN_LOG" || fail "the build context is not the Dockerfile's directory"
+
+# An installed launcher finds its files in ../share, whatever symlink it is started through.
+new_case installed-layout
+copy_build_context
+mkdir -p "$CASE_DIR/prefix/bin" "$CASE_DIR/prefix/share/agent-capsule" "$CASE_DIR/links"
+mv "$CASE_DIR/Dockerfile" "$CASE_DIR/entrypoint.sh" "$CASE_DIR/install-release.sh" "$CASE_DIR/plugins" \
+  "$CASE_DIR/prefix/share/agent-capsule/"
+cp "$SCRIPT" "$CASE_DIR/prefix/bin/agent-capsule"
+ln -s ../prefix/bin/agent-capsule "$CASE_DIR/links/first"
+ln -s "$CASE_DIR/links/first" "$CASE_DIR/links/second"
+capsule_env
+env "${CAPSULE_ENV[@]}" AGENT_CAPSULE_DOCKERFILE= "$BASH_BIN" "$CASE_DIR/links/second" --shell "$ROOT_DIR" \
+  > "$OUTPUT" 2>&1
+built_from="$(awk '$0 == "ARG=-f" { getline; print substr($0, 5) }' "$PODMAN_LOG")"
+[[ "$built_from" -ef "$CASE_DIR/prefix/share/agent-capsule/Dockerfile" ]] || fail "built from: $built_from"
 
 new_case worklog-plugin-missing
 copy_build_context
