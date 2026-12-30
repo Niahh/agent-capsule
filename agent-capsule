@@ -61,23 +61,20 @@ trap 'if [[ -n "$BUILD_LOCK_PATH" ]]; then rm -f "$BUILD_LOCK_PATH"; fi' EXIT
 
 acquire_build_lock() {
   local lock_path="$1"
+  local stale_path="$1.stale.$$"
   local announced=0
-  local lock_owner=""
-  local stale_path=""
+  local lock_owner
 
-  while ! (set -o noclobber; printf '%s\n' "$$" > "$lock_path") 2>/dev/null; do
-    if [[ -f "$lock_path" ]]; then
-      lock_owner="$(<"$lock_path")"
-      if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_owner" 2>/dev/null; then
-        stale_path="$lock_path.stale.$$"
-        if mv "$lock_path" "$stale_path" 2>/dev/null; then
-          # Another waiter may have replaced the dead lock since it was read. Give a
-          # live one back; ln fails rather than overwrite a lock taken meanwhile.
-          [[ "$(<"$stale_path")" == "$lock_owner" ]] || ln "$stale_path" "$lock_path" 2>/dev/null || true
-          rm -f "$stale_path"
-          continue
-        fi
-      fi
+  until (set -o noclobber; echo "$$" > "$lock_path") 2>/dev/null; do
+    # Its owner may release it before it is read; the next turn then takes it.
+    lock_owner="$(cat "$lock_path" 2>/dev/null)" || true
+    if [[ -n "$lock_owner" ]] && ! kill -0 "$lock_owner" 2>/dev/null &&
+      mv "$lock_path" "$stale_path" 2>/dev/null; then
+      # Another waiter may have replaced the dead lock since it was read. Give a
+      # live one back; ln fails rather than overwrite a lock taken meanwhile.
+      [[ "$(<"$stale_path")" == "$lock_owner" ]] || ln "$stale_path" "$lock_path" 2>/dev/null || true
+      rm -f "$stale_path"
+      continue
     fi
 
     if [[ "$announced" == "0" ]]; then
