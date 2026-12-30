@@ -593,12 +593,10 @@ while [[ "${1:-}" == -* ]]; do
       }
       PRUNE_TARGET="${1%%=*}"
       [[ "$1" != *=* ]] || PRUNE_DAYS="${1#*=}"
-      [[ "$PRUNE_DAYS" =~ ^[0-9]{1,5}$ ]] || {
+      [[ "$PRUNE_DAYS" =~ ^(0|[1-9][0-9]{0,4})$ ]] || {
         echo "Invalid prune age: '$PRUNE_DAYS'. Use a whole number of days, up to 99999." >&2
         exit 1
       }
-      # Base 10, or a leading zero would read as octal.
-      PRUNE_DAYS=$((10#$PRUNE_DAYS))
       shift
       ;;
     --yes)
@@ -715,12 +713,10 @@ for row in "${PINS[@]}"; do
   BUILD_ARGS+=(--build-arg "$pin_var=$pin")
 done
 
-if [[ ! "$MAX_IMAGE_AGE_DAYS" =~ ^[0-9]{1,5}$ ]]; then
+if [[ ! "$MAX_IMAGE_AGE_DAYS" =~ ^(0|[1-9][0-9]{0,4})$ ]]; then
   echo "Invalid AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS: $MAX_IMAGE_AGE_DAYS (whole days, 0 disables)." >&2
   exit 1
 fi
-# Arithmetic would read a leading zero as octal.
-MAX_IMAGE_AGE_DAYS="$((10#$MAX_IMAGE_AGE_DAYS))"
 
 command -v podman >/dev/null 2>&1 || {
   echo "podman is not installed or not on PATH." >&2

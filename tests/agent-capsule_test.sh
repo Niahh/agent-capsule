@@ -515,15 +515,20 @@ for tool in "${KNOWN_TOOL_NAMES[@]}"; do
   assert_contains "$DOCKERFILE" "ARG $(tool_build_arg "$tool")=0"
 done
 
-# An image older than the age limit is refreshed without the layer cache, or an
-# unpinned install would reproduce exactly what is already there.
+# An image older than the age limit is refreshed without the layer cache, or an unpinned
+# install would reproduce what is already there. A new tool list does not change that.
 new_case stale-image-refresh
-PODMAN_BUILD_EPOCH=1000000000 run_capsule --shell --session stale-image "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
+export PODMAN_BUILD_EPOCH=1000000000
 run_capsule --shell --session stale-image "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
-assert_contains "$OUTPUT" 'days old, refreshing'
+AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=0 run_capsule --shell --session stale-image "$ROOT_DIR"
+assert_not_contains "$PODMAN_LOG" 'CALL=build'
+for tools in '' gh; do
+  AGENT_CAPSULE_TOOLS="$tools" run_capsule --shell --session stale-image "$ROOT_DIR"
+  assert_contains "$PODMAN_LOG" 'ARG=--pull=always'
+  assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
+  assert_contains "$OUTPUT" 'days old, refreshing'
+done
+unset PODMAN_BUILD_EPOCH
 
 # The first build establishes the refresh epoch and cannot trust old builder
 # cache left behind after an earlier tag was removed.
@@ -534,15 +539,6 @@ assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
 assert_contains "$PODMAN_LOG" 'ARG=io.agent-capsule.refreshed-at='
 # --build refreshes a current image the same way.
 run_capsule --build --shell --session first-refresh "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
-
-# The tool list and freshness are independent. A stale image must refresh even when
-# a new tool list also changes its bundle hash.
-new_case stale-image-new-tools
-PODMAN_BUILD_EPOCH=1000000000 run_capsule --shell --session stale-tools "$ROOT_DIR"
-AGENT_CAPSULE_TOOLS=gh run_capsule --shell --session stale-tools "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" 'CALL=build'
-assert_contains "$PODMAN_LOG" 'ARG=--pull=always'
 assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
 
 # Each agent has its own tag, so switching back and forth rebuilds nothing.
@@ -562,22 +558,11 @@ for agent in claude codex; do
 done
 
 new_case image-age-invalid
-AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS=weekly run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS: weekly'
-assert_not_contains "$PODMAN_LOG" 'CALL='
-
-# The image age limit is a decimal count of days, whatever leading zeros it has.
-for age_and_refresh in 08:yes 010:no 00:no; do
-  new_case image-age-digits
-  PODMAN_BUILD_EPOCH="$(($(date +%s) - 9 * 86400))" run_capsule --shell --session age-digits "$ROOT_DIR"
-  AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS="${age_and_refresh%%:*}" \
-    run_capsule --shell --session age-digits "$ROOT_DIR"
-  if [[ "${age_and_refresh#*:}" == yes ]]; then
-    assert_contains "$PODMAN_LOG" 'ARG=--no-cache'
-  else
-    assert_not_contains "$PODMAN_LOG" 'ARG=--no-cache'
-  fi
-  assert_not_contains "$OUTPUT" 'value too great'
+# A leading zero is refused, since bash would read the number as octal.
+for age in weekly 08; do
+  AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS="$age" run_capsule_fails --shell "$ROOT_DIR"
+  assert_contains "$OUTPUT" "Invalid AGENT_CAPSULE_MAX_IMAGE_AGE_DAYS: $age"
+  assert_not_contains "$PODMAN_LOG" 'CALL='
 done
 
 new_case tag-pin-prerelease
@@ -1580,7 +1565,7 @@ PODMAN_PS_FAIL=1 run_capsule_fails --prune --yes
 [[ -d "$CAPSULE_HOME/homes/idle-home" ]] || fail "prune removed a home without checking podman"
 
 new_case prune-bad-args
-for prune_args in '--prune-caches=soon' '--prune-caches=-1' '--yes' \
+for prune_args in '--prune-caches=soon' '--prune-caches=-1' '--prune-caches=08' '--yes' \
   '--prune --prune-caches' '--prune-caches=100000' \
   '--prune --session x' '--prune .' '--prune --'; do
   # shellcheck disable=SC2086
