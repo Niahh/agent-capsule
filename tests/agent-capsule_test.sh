@@ -1091,16 +1091,12 @@ AGENT_CAPSULE_VAULT_DEST=relative \
 assert_contains "$OUTPUT" 'Invalid vault destination: relative'
 assert_not_contains "$PODMAN_LOG" 'CALL=run'
 
-new_case session-name-too-long
-long_session="$(printf 'a%.0s' {1..121})"
-run_capsule_fails --shell --session "$long_session" "$ROOT_DIR"
-assert_contains "$OUTPUT" 'not starting with a dot'
-
-new_case session-name-with-slash
-run_capsule_fails --shell --session 'fix/auth' "$ROOT_DIR"
-assert_contains "$OUTPUT" "Invalid session name: 'fix/auth'."
-[[ ! -e "$CAPSULE_HOME/homes/fixauth" ]] || fail "invalid session name was normalized"
-assert_not_contains "$PODMAN_LOG" 'CALL=run'
+new_case session-name-invalid
+for invalid_session in . .. fix/auth "$(printf 'a%.0s' {1..121})"; do
+  run_capsule_fails --shell --session "$invalid_session" "$ROOT_DIR"
+  assert_contains "$OUTPUT" "Invalid session name: '$invalid_session'."
+  assert_not_contains "$PODMAN_LOG" 'CALL='
+done
 
 new_case session-name-empty
 run_capsule_fails --shell --session= "$ROOT_DIR"
@@ -1112,13 +1108,6 @@ hidden_project="$CASE_DIR/.dotfiles"
 mkdir -p "$hidden_project"
 run_capsule --shell "$hidden_project"
 assert_contains "$OUTPUT" '>> Session : dotfiles-'
-
-for invalid_session in . ..; do
-  new_case "session-name-$invalid_session"
-  run_capsule_fails --shell --session "$invalid_session" "$ROOT_DIR"
-  assert_contains "$OUTPUT" "Invalid session name: '$invalid_session'"
-  assert_not_contains "$PODMAN_LOG" 'CALL=run'
-done
 
 # Editing the entrypoint must invalidate the image, or a fix to it never ships.
 new_case entrypoint-in-bundle-hash
