@@ -3,9 +3,7 @@
 # capsule-managed pieces of /home/dev, then start the agent.
 #
 # /home/dev is bind-mounted from a persistent host session home, so anything
-# this places there outlives the run. Each piece carries a marker file: without
-# one there is no way to tell capsule-managed state from the user's own, and no
-# safe way to remove it when the integration is deactivated.
+# this places there outlives the run and must be told apart from the user's own.
 set -e
 
 # First, so the key files are gone even if a later step fails. The gh token is one of them.
@@ -29,35 +27,26 @@ if [[ -n "${AGENT_CAPSULE_CA_DIR:-}" && -f "$AGENT_CAPSULE_CA_DIR/extra.pem" ]];
 fi
 
 # Bundled skills sit at /opt/agent-capsule/skills/<integration>/<skill>/. Those of the
-# selected integrations are linked into the agent's skills dir, the others unlinked.
+# selected integrations are linked into the agent's skills dir, the others unlinked. A link
+# into /opt can only be the capsule's, so it needs no marker.
 skills_dir="${AGENT_CAPSULE_SKILLS_DIR:-}"
 if [[ -n "$skills_dir" ]]; then
-  for source in /opt/agent-capsule/skills/*/*/; do
-    [[ -d "$source" ]] || continue
-    source="${source%/}"
+  for source in /opt/agent-capsule/skills/*/*; do
     integration="${source%/*}"
     integration="${integration##*/}"
-    name="${source##*/}"
-    skill="$skills_dir/$name"
-    marker="$skills_dir/.$name-capsule-managed"
+    skill="$skills_dir/${source##*/}"
 
-    case ",${AGENT_CAPSULE_WITH:-}," in
-      *",$integration,"*)
-        mkdir -p "$skills_dir"
-        if [[ (-e "$skill" || -L "$skill") && ! -e "$marker" ]]; then
-          echo "$name already exists and is not capsule-managed: $skill" >&2
-          echo "If it is one of your own skills (~/.agent-capsule/skills), rename it." >&2
-          exit 1
-        fi
-        ln -sfn "$source" "$skill"
-        touch "$marker"
-        ;;
-      *)
-        if [[ -e "$marker" ]]; then
-          rm -f "$skill" "$marker"
-        fi
-        ;;
-    esac
+    if [[ ",${AGENT_CAPSULE_WITH:-}," == *",$integration,"* ]]; then
+      if [[ (-e "$skill" || -L "$skill") && "$(readlink "$skill")" != /opt/* ]]; then
+        echo "${source##*/} already exists and is not capsule-managed: $skill" >&2
+        echo "If it is one of your own skills (~/.agent-capsule/skills), rename it." >&2
+        exit 1
+      fi
+      mkdir -p "$skills_dir"
+      ln -sfn "$source" "$skill"
+    elif [[ "$(readlink "$skill")" == /opt/* ]]; then
+      rm -f "$skill"
+    fi
   done
 fi
 
