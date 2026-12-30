@@ -25,20 +25,7 @@ _agent_capsule_sessions() {
 
 _agent_capsule_extras() {
   local -a extras
-  local agent=${AGENT_CAPSULE_AGENT:-} index
-
-  # --with filters on the agent the launcher will run: --agent on the line, else AGENT_CAPSULE_AGENT.
-  for (( index = 1; index < CURRENT; index++ )); do
-    case $words[index] in
-      --agent) agent=$words[index+1] ;;
-      --agent=*) agent=${words[index]#--agent=} ;;
-    esac
-  done
-
-  extras=(${(f)"$(agent-capsule --with list 2>/dev/null)"})
-  # worklog is a Claude Code plugin; the launcher rejects it for other agents.
-  [[ -n $agent && $agent != claude ]] && extras=(${extras:#worklog})
-  extras+=(none list)
+  extras=(${(f)"$(agent-capsule --with list 2>/dev/null)"} none list)
 
   # Comma-separated and repeatable, so complete one element at a time.
   _values -s , 'integration' $extras

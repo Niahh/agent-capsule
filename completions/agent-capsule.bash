@@ -7,18 +7,6 @@
 # The launcher is always invoked through PATH: under Nix the installed script is
 # a wrapper, so reading the file directly would get the wrong thing.
 
-_agent_capsule_extras() {
-  local selected_agent="$1"
-  local extra
-
-  while IFS= read -r extra; do
-    # worklog is a Claude Code plugin; the launcher rejects it for other agents.
-    [[ "$extra" == worklog && -n "$selected_agent" && "$selected_agent" != claude ]] && continue
-    printf '%s\n' "$extra"
-  done < <(agent-capsule --with list 2>/dev/null)
-  printf '%s\n' none list
-}
-
 # Complete a comma-separated list in place: only the segment after the last comma
 # is a candidate, the segments before it come back as a prefix, and anything
 # already chosen drops out. none and list are only valid on their own.
@@ -49,7 +37,7 @@ _agent_capsule_comma_list() {
 
 _agent_capsule() {
   local cur prev words cword line
-  local flags flag agent word index
+  local flags flag index
 
   if declare -F _init_completion >/dev/null; then
     # Keep = and : attached: --vault=PATH and SRC:DEST:ro are single words here.
@@ -66,16 +54,9 @@ _agent_capsule() {
     COMPREPLY=()
   fi
 
-  # Everything after -- belongs to the agent, not to us. --with filters on the agent the
-  # launcher will run: --agent on the line, else AGENT_CAPSULE_AGENT.
-  agent="${AGENT_CAPSULE_AGENT:-}"
+  # Everything after -- belongs to the agent, not to us.
   for ((index = 1; index < cword; index++)); do
-    word="${words[index]}"
-    case "$word" in
-      --) return 0 ;;
-      --agent) agent="${words[index + 1]}" ;;
-      --agent=*) agent="${word#--agent=}" ;;
-    esac
+    [[ "${words[index]}" != -- ]] || return 0
   done
 
   # = is in COMP_WORDBREAKS, so readline replaces only the text after it: --opt=VALUE
@@ -101,7 +82,7 @@ _agent_capsule() {
       return 0
       ;;
     --with)
-      _agent_capsule_comma_list "$cur" "$(_agent_capsule_extras "$agent")"
+      _agent_capsule_comma_list "$cur" "$(agent-capsule --with list 2>/dev/null)"$'\nnone\nlist'
       return 0
       ;;
     --prune | --prune-caches)

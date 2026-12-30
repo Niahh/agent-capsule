@@ -327,17 +327,13 @@ mkdir -p "$COMPLETION_BIN"
 printf '#!%s\nexec %s %s "$@"\n' "$BASH_BIN" "$BASH_BIN" "$SCRIPT" > "$COMPLETION_BIN/agent-capsule"
 chmod +x "$COMPLETION_BIN/agent-capsule"
 
-# Runs CODE in a bash that sourced the bash completion, against the current case.
-in_completion() {
-  PATH="$COMPLETION_BIN:$PATH" HOME="$HOST_HOME" AGENT_CAPSULE_HOME="$CAPSULE_HOME" "$BASH_BIN" -c \
-    "source '$ROOT_DIR/completions/agent-capsule.bash'; $1"
-}
-
 # Prints the bash completion candidates for a line typed up to its end, one per line.
 # bash-completion is not loaded, so this runs the fallback word splitting.
 complete_line() {
   # shellcheck disable=SC2016 # COMPREPLY expands in the completion shell.
-  COMP_LINE="$1" COMP_POINT="${#1}" in_completion '_agent_capsule; printf "%s\n" "${COMPREPLY[@]}"'
+  COMP_LINE="$1" COMP_POINT="${#1}" PATH="$COMPLETION_BIN:$PATH" HOME="$HOST_HOME" \
+    AGENT_CAPSULE_HOME="$CAPSULE_HOME" "$BASH_BIN" -c \
+    "source '$ROOT_DIR/completions/agent-capsule.bash'; _agent_capsule; "'printf "%s\n" "${COMPREPLY[@]}"'
 }
 
 new_case explain-diff-skills-dir
@@ -1543,17 +1539,6 @@ list_without_podman() { env "${CAPSULE_ENV[@]}" PATH="$nopodman_bin" "$BASH_BIN"
 expected_extras="$(printf '%s\n' anydoc ca explain-diff github gitlab superpowers vault worklog)"
 [[ "$(list_without_podman --with list)" == "$expected_extras" ]] || fail "--with list is not one per line"
 
-# The completion script reads the extras from the launcher on PATH.
-new_case completion-extras-per-agent
-for agent in claude codex opencode; do
-  extras="$(in_completion "_agent_capsule_extras $agent")"
-  if [[ "$agent" == claude ]]; then
-    grep -qx worklog <<<"$extras" || fail "claude completion does not offer worklog"
-  elif grep -qx worklog <<<"$extras"; then
-    fail "$agent completion offers worklog"
-  fi
-done
-
 # Rebuilding strands the image it replaced, so a build prunes what it superseded, and only a build.
 # The label and the missing --all are all that keep it off images this tool did not build or still tags.
 new_case prune-images-after-build
@@ -1744,13 +1729,6 @@ new_case completion-flags
   fail "--ve does not complete to the version flags"
 [[ "$(complete_line 'agent-capsule --prune-caches --y')" == --yes ]] || fail "no flag completes after --prune-caches"
 [[ -z "$(complete_line 'agent-capsule --prune-caches=')" ]] || fail "--prune-caches= offers values"
-
-# With no --agent on the line the launcher runs AGENT_CAPSULE_AGENT, so --with filters on it.
-new_case completion-ambient-agent
-[[ -z "$(AGENT_CAPSULE_AGENT=codex complete_line 'agent-capsule --with wo')" ]] ||
-  fail "--with completion offers worklog under AGENT_CAPSULE_AGENT=codex"
-[[ "$(AGENT_CAPSULE_AGENT=codex complete_line 'agent-capsule --agent claude --with wo')" == worklog ]] ||
-  fail "--agent on the line does not override AGENT_CAPSULE_AGENT in --with completion"
 
 # --auth-login keeps its home under auth-home/, so homes/_auth is an ordinary session.
 new_case completion-auth-session
