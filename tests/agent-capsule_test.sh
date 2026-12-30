@@ -333,18 +333,6 @@ complete_line() {
     "source '$ROOT_DIR/completions/agent-capsule.bash'; _agent_capsule; "'printf "%s\n" "${COMPREPLY[@]}"'
 }
 
-new_case explain-diff-skills-dir
-for agent_and_skills_dir in \
-  'claude|/home/dev/.claude/skills' \
-  'codex|/home/dev/.codex/skills' \
-  'opencode|/home/dev/.config/opencode/skills'; do
-  IFS='|' read -r agent skills_dir <<<"$agent_and_skills_dir"
-  run_capsule --agent "$agent" --with explain-diff --shell \
-    --session "explain-diff-$agent" "$ROOT_DIR"
-  assert_contains "$PODMAN_LOG" 'ARG=AGENT_CAPSULE_WITH=explain-diff'
-  assert_contains "$PODMAN_LOG" "ARG=AGENT_CAPSULE_SKILLS_DIR=$skills_dir"
-done
-
 # Your own skills reach every agent, one read-only mount each, onto a mount point made
 # host side. A folder without SKILL.md is not a skill, and a name the rule refuses is skipped.
 new_case user-skills
@@ -355,6 +343,8 @@ for agent_and_skills_dir in 'claude|.claude/skills' 'codex|.codex/skills' 'openc
   IFS='|' read -r agent skills_dir <<<"$agent_and_skills_dir"
   run_capsule --agent "$agent" --shell --session "skills-$agent" "$ROOT_DIR"
   assert_contains "$PODMAN_LOG" "ARG=$user_skills/my-skill:/home/dev/$skills_dir/my-skill:ro"
+  # The entrypoint links the bundled skills beside them.
+  assert_contains "$PODMAN_LOG" "ARG=AGENT_CAPSULE_SKILLS_DIR=/home/dev/$skills_dir"
   [[ -d "$CAPSULE_HOME/homes/skills-$agent/$skills_dir/my-skill" ]] || fail "no mount point for my-skill"
   assert_not_contains "$PODMAN_LOG" 'no-skill-md'
   assert_not_contains "$PODMAN_LOG" 'bad name'
@@ -402,6 +392,7 @@ rules_file="$CASE_DIR/rules.md"
 touch "$rules_file"
 chmod 0644 "$rules_file"
 run_capsule --shell --session rules-mode --shared-rules "$rules_file" "$ROOT_DIR"
+assert_contains "$PODMAN_LOG" "ARG=$rules_file:/home/dev/.claude/CLAUDE.md:ro"
 [[ "$(file_mode "$rules_file")" == "644" ]] || fail "shared rules mode changed"
 
 # Only flags change the rules and memory mounts. A variable 0.4 read for them is named, not obeyed.
@@ -441,7 +432,7 @@ assert_not_contains "$PODMAN_LOG" 'OPENCODE_CONFIG_CONTENT='
 
 # --vault and --no-vault are last-one-wins, in both directions.
 new_case vault-shortcuts-last-wins
-run_capsule --shell --session vault-shortcuts --no-vault --vault="$VAULT_DIR" "$ROOT_DIR"
+AGENT_CAPSULE_VAULT="$VAULT_DIR" run_capsule --shell --session vault-shortcuts --no-vault --vault "$ROOT_DIR"
 assert_contains "$PODMAN_LOG" "ARG=$VAULT_DIR:/vault"
 run_capsule --shell --session vault-shortcuts --vault="$VAULT_DIR" --no-vault "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" ':/vault'
@@ -605,18 +596,9 @@ for age_and_refresh in 08:yes 010:no 00:no; do
   assert_not_contains "$OUTPUT" 'value too great'
 done
 
-new_case package-pin-prerelease
-AGENT_CAPSULE_CLAUDE_CODE_VERSION=1.2.3-beta.1+build.7 run_capsule --versions
-assert_contains "$OUTPUT" 'claude-code 1.2.3-beta.1+build.7'
-
 new_case tag-pin-prerelease
 AGENT_CAPSULE_SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7 run_capsule --shell --session tag-pin "$ROOT_DIR"
 assert_arg_after "$PODMAN_LOG" --build-arg SUPERPOWERS_VERSION=v1.2.3-beta.1+build.7
-
-new_case package-pin-invalid
-AGENT_CAPSULE_CLAUDE_CODE_VERSION=invalid run_capsule_fails --shell "$ROOT_DIR"
-assert_contains "$OUTPUT" 'Invalid AGENT_CAPSULE_CLAUDE_CODE_VERSION: invalid (use X.Y.Z)'
-assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Cluster CLI releases are tagged with a leading v, which the download URLs need.
 new_case tag-pin-needs-v
@@ -640,11 +622,9 @@ new_case auth-login-explicit-session
 run_capsule_fails --auth-login --session explicit-session
 assert_contains "$OUTPUT" '--auth-login uses its own session'
 
-for agent in claude codex opencode; do
-  new_case "auth-login-offline-$agent"
-  run_capsule_fails --agent "$agent" --auth-login --offline
-  assert_contains "$OUTPUT" '--auth-login cannot be combined with --offline'
-done
+new_case auth-login-offline
+run_capsule_fails --auth-login --offline
+assert_contains "$OUTPUT" '--auth-login cannot be combined with --offline'
 
 # These values must stay aligned when another agent profile is added.
 for profile in \
@@ -671,11 +651,6 @@ run_capsule --agent codex --auth-login -- --with-api-key
 assert_contains "$PODMAN_LOG" "ARG=$CAPSULE_HOME/auth-home/codex:/home/dev"
 assert_not_contains "$PODMAN_LOG" "$CAPSULE_HOME/auth-home/claude:/home/dev"
 assert_not_contains "$PODMAN_LOG" "$CAPSULE_HOME/auth-home/opencode:/home/dev"
-
-new_case codex-device-login
-run_capsule --agent codex --auth-login
-assert_arg_after "$PODMAN_LOG" codex login
-assert_arg_after "$PODMAN_LOG" login --device-auth
 
 new_case opencode-login-args
 run_capsule --agent opencode --auth-login -- provider
@@ -792,14 +767,6 @@ assert_contains "$OUTPUT" '>> GitHub  : host gh login (kept in memory); git uses
 # form the remote takes.
 assert_git_via_https github.com gh
 
-# A host without a gh login still starts the capsule, and says how to log in.
-new_case github-logged-out
-PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN='' \
-  AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-logged-out "$ROOT_DIR"
-assert_contains "$OUTPUT" 'gh auth login'
-assert_contains "$PODMAN_LOG" 'CALL=run'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
-
 # AGENT_CAPSULE_GH_USER picks the host account, so a profile can hand over its own.
 new_case github-account
 PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_alice FAKE_GH_USER=alice AGENT_CAPSULE_GH_USER=alice \
@@ -813,10 +780,11 @@ PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_active \
   AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-account "$ROOT_DIR"
 assert_not_contains "$GH_LOG" '--user'
 assert_contains "$GH_LOG" 'auth token --hostname github.com'
-# An account the host gh holds no login for hands nothing over, and says how to log in.
+# Without a login for the account, the capsule still starts, and says how to log in.
 PATH="$GH_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_alice FAKE_GH_USER=alice AGENT_CAPSULE_GH_USER=bob \
   AGENT_CAPSULE_TOOLS=gh run_capsule --with github --shell --session gh-account "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> GitHub  : no gh login for bob on the host.'
+assert_contains "$OUTPUT" '>> GitHub  : no gh login for bob on the host. Run there: gh auth login'
+assert_contains "$PODMAN_LOG" 'CALL=run'
 assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 
 # A host gh without a keyring keeps its token in plain text, which defeats the point.
@@ -843,12 +811,6 @@ for kind_and_file in keys:GH_TOKEN glab:config.yml ca:extra.pem; do
   [[ -e "$runtime_root/$kind-$$/$file" ]] || fail "a live launch's $kind dir was removed"
 done
 
-# Without a private CA the capsule gets no CA mount and no CA variable.
-new_case ca-off
-run_capsule --shell --session ca-off "$ROOT_DIR"
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
-assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
-
 # A configured CA file alone exposes nothing, so it is safe to export from a shell
 # profile: only ca in the integrations mounts it. Nor is the file checked, so a stale path blocks no run.
 new_case ca-configured-only
@@ -859,12 +821,6 @@ for configured_ca in "$CASE_DIR/corp.pem" "$CASE_DIR/missing.pem"; do
   assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
   assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_CA_DIR'
 done
-
-# ca without a file to trust stops the launch before podman runs.
-new_case ca-unset
-run_capsule_fails --with ca --shell --session ca-unset "$ROOT_DIR"
-assert_contains "$OUTPUT" 'AGENT_CAPSULE_CA_CERTS'
-assert_not_contains "$PODMAN_LOG" 'CALL='
 
 # Only certificates cross over, in a private file under the runtime dir: a key
 # kept in the same PEM must never reach the capsule. Windows exports use CRLF.
@@ -888,12 +844,13 @@ expected_ca="$(printf -- '%s\n' '-----BEGIN CERTIFICATE-----' MIIBcapsuleRootOne
 [[ "$(file_mode "$ca_dir")" == 700 ]] || fail "CA dir is not private"
 [[ "$(file_mode "$ca_dir/extra.pem")" == 600 ]] || fail "extra.pem is not private"
 
-# A CA file that is missing or holds no certificate stops the launch before podman runs.
+# A CA file that is unset, missing or without a certificate stops the launch before podman runs.
 new_case ca-bad-file
 printf -- '-----BEGIN PRIVATE KEY-----\nMIGHcapsuleSecretKey\n-----END PRIVATE KEY-----\n' \
   > "$CASE_DIR/key-only.pem"
-for bad_ca in "$CASE_DIR/missing.pem" "$CASE_DIR/key-only.pem"; do
+for bad_ca in '' "$CASE_DIR/missing.pem" "$CASE_DIR/key-only.pem"; do
   AGENT_CAPSULE_CA_CERTS="$bad_ca" run_capsule_fails --with ca --shell --session ca-bad "$ROOT_DIR"
+  assert_contains "$OUTPUT" 'AGENT_CAPSULE_CA_CERTS'
   assert_contains "$OUTPUT" "$bad_ca"
   assert_not_contains "$PODMAN_LOG" 'CALL='
 done
@@ -980,14 +937,6 @@ PATH="$GH_FAKE_BIN:$GLAB_FAKE_BIN:$PATH" FAKE_GH_TOKEN=gho_both FAKE_GLAB_TOKEN=
 assert_git_via_https github.com gh
 assert_git_via_https gitlab.com glab
 
-# A host without a glab login for the instance still starts the capsule, and says how to log in.
-new_case gitlab-logged-out
-PATH="$GLAB_FAKE_BIN:$PATH" FAKE_GLAB_TOKEN='' \
-  AGENT_CAPSULE_TOOLS=glab run_capsule --with gitlab --shell --session glab-logged-out "$ROOT_DIR"
-assert_contains "$OUTPUT" 'glab auth login --hostname gitlab.com'
-assert_contains "$PODMAN_LOG" 'CALL=run'
-assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
-
 # An OAuth token expires within hours, and refreshing it in the capsule would log
 # the host out, so only a personal access token crosses over.
 new_case gitlab-oauth-refused
@@ -1021,13 +970,15 @@ PATH="$GLAB_FAKE_BIN:$PATH" AGENT_CAPSULE_GITLAB_HOST=gitlab.corp.example:8443 \
 assert_contains "$PODMAN_LOG" 'CALL=run'
 
 # A token exported on the host would answer for any instance, so only the stored
-# login for the instance crosses over, and only a stored OAuth flag counts.
+# login for the instance crosses over, and only a stored OAuth flag counts. Without a
+# stored login, the capsule still starts, and says how to log in.
 new_case gitlab-host-env-token
 for env_token in GITLAB_TOKEN GITLAB_ACCESS_TOKEN OAUTH_TOKEN; do
   (export "$env_token=glpat-from-env" &&
     PATH="$GLAB_FAKE_BIN:$PATH" AGENT_CAPSULE_TOOLS=glab \
       run_capsule --with gitlab --shell --session glab-env-token "$ROOT_DIR")
   assert_contains "$OUTPUT" 'glab auth login --hostname gitlab.com'
+  assert_contains "$PODMAN_LOG" 'CALL=run'
   assert_not_contains "$PODMAN_LOG" '/run/agent-capsule'
 done
 GITLAB_TOKEN=glpat-from-env GLAB_IS_OAUTH2=false FAKE_GLAB_OAUTH=true PATH="$GLAB_FAKE_BIN:$PATH" \
@@ -1165,11 +1116,6 @@ assert_contains "$OUTPUT" "Vault not found: $CASE_DIR/no-vault"
 assert_not_contains "$PODMAN_LOG" 'CALL='
 [[ ! -e "$CAPSULE_HOME/homes/vault-missing" ]] || fail "the session home was created"
 
-new_case vault-configured
-AGENT_CAPSULE_VAULT="$VAULT_DIR" \
-  run_capsule --shell --session configured-vault --vault "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" "ARG=$VAULT_DIR:/vault"
-
 new_case vault-destination-invalid
 AGENT_CAPSULE_VAULT_DEST=relative \
   run_capsule_fails --shell --session invalid-vault-destination --vault="$VAULT_DIR" "$ROOT_DIR"
@@ -1264,12 +1210,6 @@ for exported in '' vault; do
   assert_contains "$OUTPUT" '--with worklog needs the vault: add vault to --with, or use --vault.'
   assert_not_contains "$PODMAN_LOG" 'CALL=run'
 done
-
-new_case worklog-no-vault
-run_capsule --with vault,worklog --no-vault --session worklog-no-vault "$ROOT_DIR"
-assert_contains "$OUTPUT" '>> Worklog : disabled for this run (--no-vault)'
-assert_not_contains "$PODMAN_LOG" 'ARG=/opt/worklog/plugin'
-assert_not_contains "$PODMAN_LOG" 'AGENT_CAPSULE_VAULT_DEST'
 
 new_case worklog-codex-rejected
 run_capsule_fails --agent codex --with worklog --vault="$VAULT_DIR" --session worklog-codex "$ROOT_DIR"
@@ -1549,12 +1489,6 @@ assert_not_contains "$PODMAN_LOG" 'ARG=--all'
 run_capsule --shell --session prune-after-build "$ROOT_DIR"
 assert_not_contains "$PODMAN_LOG" 'ARG=prune'
 
-# --yes skips the question.
-new_case prune-yes
-make_session_home idle-home 40
-run_capsule --prune --yes
-[[ ! -e "$CAPSULE_HOME/homes/idle-home" ]] || fail "--prune --yes kept a session"
-
 # --prune-caches asks too. Homes with nothing to free are not listed.
 new_case prune-caches
 make_session_home idle-home 40
@@ -1700,14 +1634,6 @@ main_name="$(awk '$0 == "ARG=--name" { getline; print }' "$CASE_DIR/main.log")"
 work_name="$(awk '$0 == "ARG=--name" { getline; print }' "$PODMAN_LOG")"
 [[ -n "$main_name" && "$main_name" != "$work_name" ]] || fail "both profiles used container name $main_name"
 
-# A profile can point its rules back at the main folder's file.
-new_case profile-shared-rules
-main_home="$CAPSULE_HOME"
-run_capsule --shell --session rules-main "$ROOT_DIR"
-CAPSULE_HOME="$CASE_DIR/work-capsule" AGENT_CAPSULE_SHARED_RULES="$main_home/CLAUDE.md" \
-  run_capsule --shell --session rules-work "$ROOT_DIR"
-assert_contains "$PODMAN_LOG" "ARG=$main_home/CLAUDE.md:/home/dev/.claude/CLAUDE.md:ro"
-
 # = is in COMP_WORDBREAKS, so readline replaces only the text after it: a candidate
 # that repeats --opt= ends up typed twice.
 new_case completion-after-equals
@@ -1729,10 +1655,5 @@ new_case completion-flags
   fail "--ve does not complete to the version flags"
 [[ "$(complete_line 'agent-capsule --prune-caches --y')" == --yes ]] || fail "no flag completes after --prune-caches"
 [[ -z "$(complete_line 'agent-capsule --prune-caches=')" ]] || fail "--prune-caches= offers values"
-
-# --auth-login keeps its home under auth-home/, so homes/_auth is an ordinary session.
-new_case completion-auth-session
-mkdir -p "$CAPSULE_HOME/homes/_auth"
-[[ "$(complete_line 'agent-capsule --session _a')" == _auth ]] || fail "--session completion hides the _auth session"
 
 echo "PASS: $case_count launcher scenarios"

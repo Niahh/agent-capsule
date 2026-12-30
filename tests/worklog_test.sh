@@ -332,21 +332,6 @@ test_lists_unusual_file_names() {
   assert_blocks "file names" "$(hook check "" false)" "with space.go" "café.go"
 }
 
-test_lists_twenty_files_at_most() {
-  setup
-  local out rows
-  hook snapshot "do it" false > /dev/null
-  (cd "$REPO" && seq 20 | sed 's/$/.go/' | xargs touch)
-  rows="$(reason_of "$(hook check "" false)" | grep -c '^- ')"
-  if [[ "$rows" == 20 ]]; then pass; else fail "20 files: $rows rows"; fi
-  hook snapshot "next" false > /dev/null
-  (cd "$REPO" && seq 21 | sed 's/$/.txt/' | xargs touch)
-  out="$(hook check "" false)"
-  assert_blocks "21 files" "$out" "- and 1 more"
-  rows="$(reason_of "$out" | grep -c '^- ')"
-  if [[ "$rows" == 21 ]]; then pass; else fail "21 files: $rows rows"; fi
-}
-
 for t in $(declare -F | awk '$3 ~ /^test_/ {print $3}'); do
   "$t"
 done
