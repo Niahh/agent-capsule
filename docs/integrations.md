@@ -82,8 +82,6 @@ created. The startup banner shows which procedure is active.
 - Put `#no-doc` in a prompt to skip logging for that turn.
 - The hook sees changed files only. It does not see ops commands that change no file,
   other repositories, or directories that are not in git.
-- Its worktree snapshots live in `~/.cache/worklog/` in the session home, not in the
-  repository. Those of sessions idle for a week are removed by the next snapshot.
 - Uncommitted edits inside git submodules are not seen; a new submodule commit is.
 - When HEAD moves during a turn, as after a pull, merge or checkout, the request says
   so, so that work brought in by git is left out.

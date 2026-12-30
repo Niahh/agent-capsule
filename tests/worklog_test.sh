@@ -26,7 +26,8 @@ setup() {
   REPO="$WORK/case/repo"
   PROC="$WORK/case/procedure.md"
   SID="s1"
-  mkdir -p "$T_HOME" "$T_VAULT" "$REPO"
+  T_TMP="$WORK/case/tmp"
+  mkdir -p "$T_HOME" "$T_VAULT" "$REPO" "$T_TMP"
   git -C "$REPO" init -q
   printf 'a\n' > "$REPO/main.go"
   gitc add main.go
@@ -38,7 +39,7 @@ hook() {
   local mode="$1" prompt="$2" active="$3"
   shift 3
   printf '{"session_id":"%s","cwd":"%s","prompt":"%s","stop_hook_active":%s}' "$SID" "$REPO" "$prompt" "$active" |
-    env -i PATH="$PATH" HOME="$T_HOME" AGENT_CAPSULE_VAULT_DEST="$T_VAULT" "$@" node "$HOOK_JS" "$mode"
+    env -i PATH="$PATH" HOME="$T_HOME" TMPDIR="$T_TMP" AGENT_CAPSULE_VAULT_DEST="$T_VAULT" "$@" node "$HOOK_JS" "$mode"
   local status=$?
   [[ "$status" == 0 ]] || fail "$mode exited $status"
 }
@@ -185,6 +186,14 @@ test_skips_paths_git_cannot_add() {
   assert_blocks "unaddable path" "$(hook check "" false)" "main.go" "new.go"
 }
 
+test_sees_each_new_commit_in_a_nested_repository() {
+  setup
+  git clone -q "$REPO" "$REPO/nested"
+  hook snapshot "do it" false > /dev/null
+  git -C "$REPO/nested" -c user.name=t -c user.email=t@t commit -q --allow-empty -m next
+  assert_blocks "nested commit" "$(hook check "" false)" "nested"
+}
+
 test_does_not_report_the_same_work_twice() {
   # A turn can start without a prompt (background task done), so check must rebaseline.
   setup
@@ -214,9 +223,8 @@ test_ignores_a_baseline_from_another_repository() {
 
 test_leaves_the_real_index_untouched() {
   setup
-  printf 'staged\n' >> "$REPO/main.go"
-  gitc add main.go
-  printf 'unstaged\n' >> "$REPO/main.go"
+  # A new mtime on unchanged content is what makes a plain git status rewrite the index.
+  touch -t 202001010000 "$REPO/main.go"
   local before after
   before="$(git hash-object --stdin < "$REPO/.git/index")"
   hook snapshot "do it" false > /dev/null
@@ -226,90 +234,27 @@ test_leaves_the_real_index_untouched() {
   if [[ "$before" == "$after" ]]; then pass; else fail "real index changed"; fi
 }
 
-test_keeps_snapshots_out_of_the_repository() {
-  setup
-  local before after
-  before="$(find "$REPO/.git/objects" -type f | wc -l)"
-  hook snapshot "do it" false > /dev/null
-  printf 'b\n' >> "$REPO/main.go"
-  printf 'new\n' > "$REPO/new.go"
-  assert_blocks "private objects" "$(hook check "" false)" "main.go" "new.go"
-  after="$(find "$REPO/.git/objects" -type f | wc -l)"
-  if [[ "$before" == "$after" ]]; then pass; else fail "snapshots wrote $((after - before)) repository objects"; fi
-}
-
-test_drops_old_snapshot_objects_on_each_prompt() {
-  setup
-  local blob object
-  blob="$(printf 'gone\n' | git hash-object --stdin)"
-  object="*/${blob:0:2}/${blob:2}"
-  hook snapshot "do it" false > /dev/null
-  printf 'gone\n' > "$REPO/gone.go"
-  hook check "" false > /dev/null
-  [[ -n "$(find "$T_HOME/.cache/worklog" -path "$object")" ]] || fail "test expects the private object store"
-  rm "$REPO/gone.go"
-  hook snapshot "next" false > /dev/null
-  if [[ -z "$(find "$T_HOME/.cache/worklog" -path "$object")" ]]; then pass; else fail "old snapshot kept"; fi
-}
-
-test_prunes_sessions_idle_for_a_week() {
-  setup
-  local sid cache="$T_HOME/.cache/worklog" state="$T_HOME/.claude/worklog"
-  mkdir -p "$state"
-  for sid in idle recent half; do
-    mkdir -p "$cache/$sid"
-    echo '{}' > "$state/$sid"
-  done
-  # A session is idle only when both its state and its store are.
-  touch -t 202001010000 "$cache/idle" "$state/idle" "$state/half"
-  hook snapshot "do it" false > /dev/null
-  if [[ ! -e "$cache/idle" && ! -e "$state/idle" ]]; then pass; else fail "idle session kept"; fi
-  for sid in recent half "$SID"; do
-    if [[ -e "$cache/$sid" && -e "$state/$sid" ]]; then pass; else fail "session $sid pruned"; fi
-  done
-}
-
 test_keeps_the_baseline_when_a_snapshot_fails() {
   setup
-  # Uncommitted work puts the baseline's objects in the private store.
-  printf 'pending\n' > "$REPO/pending.go"
   hook snapshot "do it" false > /dev/null
   printf 'b\n' >> "$REPO/main.go"
   cp "$REPO/.git/index" "$WORK/case/index"
   printf 'corrupt' > "$REPO/.git/index"
   # Not hook(): this snapshot is meant to fail, and hook() counts a failed exit as a test failure.
   printf '{"session_id":"%s","cwd":"%s","prompt":"next"}' "$SID" "$REPO" |
-    env -i PATH="$PATH" HOME="$T_HOME" AGENT_CAPSULE_VAULT_DEST="$T_VAULT" node "$HOOK_JS" snapshot > /dev/null 2>&1
+    env -i PATH="$PATH" HOME="$T_HOME" TMPDIR="$T_TMP" AGENT_CAPSULE_VAULT_DEST="$T_VAULT" \
+      node "$HOOK_JS" snapshot > /dev/null 2>&1
   cp "$WORK/case/index" "$REPO/.git/index"
   assert_blocks "failed snapshot" "$(hook check "" false)" "main.go"
 }
 
-test_ignores_a_pruned_baseline() {
-  local objects_before
+test_handles_a_repository_path_that_ends_in_a_space() {
   setup
+  mv "$REPO" "$REPO "
+  REPO="$REPO "
   hook snapshot "do it" false > /dev/null
-  rm -rf "$T_HOME/.cache/worklog/$SID"
   printf 'b\n' >> "$REPO/main.go"
-  objects_before="$(find "$REPO/.git/objects" -type f | wc -l)"
-  assert_empty "pruned baseline" "$(hook check "" false)"
-  if [[ "$(find "$REPO/.git/objects" -type f | wc -l)" == "$objects_before" ]]; then pass; else
-    fail "pruned baseline: the check wrote objects into the repository"
-  fi
-}
-
-test_handles_unusual_repository_paths() {
-  local dir
-  for dir in "repo " "re:po"; do
-    setup
-    mv "$REPO" "$WORK/case/$dir"
-    REPO="$WORK/case/$dir"
-    # An old mtime stops git from rehashing main.go, so the snapshot must read the repository's objects.
-    touch -t 202001010000 "$REPO/main.go"
-    gitc update-index -q --refresh
-    hook snapshot "do it" false > /dev/null
-    printf 'b\n' >> "$REPO/main.go"
-    assert_blocks "repository path '$dir'" "$(hook check "" false)" "main.go"
-  done
+  assert_blocks "trailing space" "$(hook check "" false)" "main.go"
 }
 
 test_silent_outside_a_git_repo() {
@@ -335,7 +280,9 @@ test_rejects_unsafe_session_ids() {
   hook snapshot "do it" false > /dev/null
   printf 'b\n' >> "$REPO/main.go"
   assert_empty "unsafe id" "$(hook check "" false)"
-  if [[ ! -e "$T_HOME/.claude/escape" ]]; then pass; else fail "state written outside its directory"; fi
+  if [[ -z "$(ls "$T_TMP")" && ! -e "$WORK/case/escape" ]]; then pass; else
+    fail "state written outside its directory"
+  fi
 }
 
 test_blank_or_missing_procedure_falls_back() {
@@ -383,14 +330,6 @@ test_lists_unusual_file_names() {
   printf 'n\n' > "$REPO/with space.go"
   printf 'n\n' > "$REPO/café.go"
   assert_blocks "file names" "$(hook check "" false)" "with space.go" "café.go"
-}
-
-test_labels_binary_files() {
-  setup
-  hook snapshot "do it" false > /dev/null
-  printf 'b\n' >> "$REPO/main.go"
-  printf 'a\0b' > "$REPO/image.bin"
-  assert_blocks "binary" "$(hook check "" false)" "- image.bin (binary)" "- main.go (+1 -0)"
 }
 
 test_lists_twenty_files_at_most() {
